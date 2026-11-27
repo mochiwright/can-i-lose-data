@@ -10,8 +10,9 @@ import (
 	"github.com/mokshitha-y/can-i-lose-data/internal/analyze"
 )
 
-// SchemaVersion is bumped when the JSON shape changes incompatibly.
-const SchemaVersion = 1
+// SchemaVersion is bumped when the JSON shape changes incompatibly. Version 2
+// added "kind" to findings, with released volumes as a second kind.
+const SchemaVersion = 2
 
 // maxReachableShown caps the identity list in text output.
 const maxReachableShown = 10
@@ -21,6 +22,15 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// objectName is how a finding's object is written: namespace/name for a
+// claim, persistentvolume/name for a volume.
+func objectName(f analyze.Finding) string {
+	if f.Kind == analyze.KindVolume {
+		return "persistentvolume/" + f.Name
+	}
+	return f.Namespace + "/" + f.Name
 }
 
 // Text writes the human-readable report.
@@ -44,7 +54,10 @@ func Text(w io.Writer, r analyze.Result) error {
 		if f.Verdict == analyze.Safe {
 			continue
 		}
-		fmt.Fprintf(&b, "%-13s  %s/%s\n", f.Verdict, f.Namespace, f.Name)
+		fmt.Fprintf(&b, "%-13s  %s\n", f.Verdict, objectName(f))
+		if f.Detail != "" {
+			fmt.Fprintf(&b, "  (%s)\n", f.Detail)
+		}
 		for _, v := range f.Vectors {
 			for i, s := range v.Steps {
 				prefix := "    -> "
@@ -66,8 +79,20 @@ func Text(w io.Writer, r analyze.Result) error {
 	if len(r.Findings) == 0 {
 		b.WriteString("No PersistentVolumeClaims found.\n\n")
 	}
-	fmt.Fprintf(&b, "Summary: %d unrecoverable, %d recoverable, %d safe (of %d claims)\n",
-		counts[analyze.Unrecoverable], counts[analyze.Recoverable], counts[analyze.Safe], len(r.Findings))
+	claims, volumes := 0, 0
+	for _, f := range r.Findings {
+		if f.Kind == analyze.KindVolume {
+			volumes++
+		} else {
+			claims++
+		}
+	}
+	scope := fmt.Sprintf("%d claims", claims)
+	if volumes > 0 {
+		scope += fmt.Sprintf(" and %d released volume%s", volumes, plural(volumes, "", "s"))
+	}
+	fmt.Fprintf(&b, "Summary: %d unrecoverable, %d recoverable, %d safe (of %s)\n",
+		counts[analyze.Unrecoverable], counts[analyze.Recoverable], counts[analyze.Safe], scope)
 	if len(r.Notes) > 0 {
 		b.WriteString("\nNotes:\n")
 		for _, n := range r.Notes {
@@ -85,8 +110,10 @@ type jsonVector struct {
 }
 
 type jsonFinding struct {
+	Kind      string       `json:"kind"`
 	Namespace string       `json:"namespace"`
 	Name      string       `json:"name"`
+	Detail    string       `json:"detail,omitempty"`
 	Verdict   string       `json:"verdict"`
 	Vectors   []jsonVector `json:"vectors"`
 	Recovery  []string     `json:"recovery"`
@@ -125,6 +152,8 @@ func JSON(w io.Writer, r analyze.Result) error {
 	for _, f := range r.Findings {
 		out.Summary[strings.ToLower(f.Verdict.String())]++
 		jf := jsonFinding{
+			Kind:      f.Kind,
+			Detail:    f.Detail,
 			Namespace: f.Namespace,
 			Name:      f.Name,
 			Verdict:   strings.ToLower(f.Verdict.String()),

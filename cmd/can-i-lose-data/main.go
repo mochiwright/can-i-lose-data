@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -54,6 +55,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		failOn      = fs.String("fail-on", "unrecoverable", "exit 1 when a claim is at least this bad: unrecoverable, recoverable, or never")
 		timeout     = fs.Duration("timeout", 60*time.Second, "time limit for reading a live cluster")
 		showVersion = fs.Bool("version", false, "print the version and exit")
+		noBuiltins  = fs.Bool("no-builtin-roles", false, "with --from, do not add Kubernetes' built-in roles (cluster-admin, admin, edit, view)")
 	)
 	fs.Var(&from, "from", "read manifests from this file or directory instead of a cluster (repeatable)")
 	fs.Var(&namespaces, "namespace", "only analyse claims in this namespace (repeatable)")
@@ -95,6 +97,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(from) > 0 && (*kubeconfig != "" || *kubeContext != "") {
 		return usageError(stderr, "--from cannot be combined with --kubeconfig or --context")
 	}
+	if *noBuiltins && len(from) == 0 {
+		return usageError(stderr, "--no-builtin-roles only applies with --from")
+	}
 
 	var (
 		inv   *inventory.Inventory
@@ -103,6 +108,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	)
 	if len(from) > 0 {
 		inv, err = inventory.LoadFiles(from)
+		if err == nil && !*noBuiltins {
+			var used []string
+			used, err = inv.AddBuiltinRoles()
+			if len(used) > 0 {
+				notes = append(notes, fmt.Sprintf("Bindings use Kubernetes' built-in role(s) %s, which were added from Kubernetes %s (use --no-builtin-roles to turn this off).",
+					strings.Join(used, ", "), inventory.BuiltinRolesVersion))
+			}
+		}
 	} else {
 		var cfg, cerr = inventory.RESTConfig(*kubeconfig, *kubeContext)
 		if cerr != nil {
@@ -116,6 +129,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return exitUsage
+	}
+
+	if missing := inv.MissingRoles(); len(missing) > 0 {
+		var system, other []string
+		for _, m := range missing {
+			if strings.HasPrefix(m, "ClusterRole system:") {
+				system = append(system, m)
+			} else {
+				other = append(other, m)
+			}
+		}
+		if len(other) > 0 {
+			notes = append(notes, fmt.Sprintf("Some bindings refer to roles that were not found, so they grant nothing here: %s.", listSome(other)))
+		}
+		if len(system) > 0 {
+			notes = append(notes, fmt.Sprintf("Some bindings refer to system roles that were not found: %s. They may be built-in roles of another Kubernetes version or of a distribution; the results do not include their permissions, so they may miss paths.", listSome(system)))
+		}
 	}
 
 	res, err := analyze.Run(inv, rbac.ForServiceAccount(ns, name), analyze.Options{Namespaces: namespaces})
@@ -138,6 +168,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitFindings
 	}
 	return exitOK
+}
+
+func listSome(items []string) string {
+	if len(items) > 5 {
+		items = append(slices.Clone(items[:5]), fmt.Sprintf("and %d more", len(items)-5))
+	}
+	return strings.Join(items, ", ")
 }
 
 func usageError(w io.Writer, format string, a ...any) int {

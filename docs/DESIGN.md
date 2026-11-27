@@ -117,6 +117,7 @@ For each PVC the tool looks for these **vectors**:
 |---|---|---|
 | Delete the claim | `delete` PVC in its namespace | the PV's reclaimPolicy is `Delete` or `Recycle`, or the credential can patch the PV to `Delete` |
 | Delete the namespace | `delete` that namespace | same as above |
+| Release the PV | `patch`/`update` on the PV | always: setting `reclaimPolicy: Delete` and pointing `claimRef` at another claim UID makes the PV controller treat the claim as gone and delete the disk |
 | Delete an owner | `delete` on an object in the claim's `ownerReferences` (the garbage collector then deletes the claim) | same as above |
 | Delete the StatefulSet | `delete` statefulsets, and the StatefulSet has `persistentVolumeClaimRetentionPolicy.whenDeleted: Delete` | same as above |
 | Scale the StatefulSet down | `patch`/`update` on `statefulsets` or `statefulsets/scale`, and `whenScaled: Delete` | same as above |
@@ -145,20 +146,65 @@ mounted by a second pod until the first stops; this also only delays loss.
 
 ## When is a snapshot a real backup?
 
-A VolumeSnapshot of the claim counts as **surviving** only if it is ready to use
-and the credential cannot destroy its stored data:
+**Which snapshots belong to a volume.** A VolumeSnapshotContent belongs to a
+volume when its `spec.source.volumeHandle` equals the PV's
+`spec.csi.volumeHandle`. That is exact, and it also finds contents whose
+VolumeSnapshot was deleted (a `Retain` content outlives it). When a content
+does not record the handle, a VolumeSnapshot of the claim by name is used
+instead. A snapshot of a different handle is never a backup, even if it names
+a claim with the same name (an older, recreated claim).
 
-- If its VolumeSnapshotContent has `deletionPolicy: Delete`, the stored snapshot
-  is destroyed when the credential can delete the VolumeSnapshot, delete the
-  namespace, or delete the VolumeSnapshotContent.
-- If the policy is `Retain`, the stored snapshot survives those deletes, unless
-  the credential can also `patch`/`update` VolumeSnapshotContents to flip the
-  policy and then delete.
-- A snapshot that is not bound to a content or not ready does not count.
+**When it survives.** A backup must be ready (`status.readyToUse` on the
+content, else on its VolumeSnapshot) and the credential must not be able to
+destroy the stored snapshot:
+
+- A content bound to a VolumeSnapshot is deleted through that snapshot
+  (deleting it, or its namespace), or by deleting the content after marking
+  it with the `snapshot.storage.kubernetes.io/volumesnapshot-being-deleted`
+  annotation, which needs `patch`/`update`. Deleting a bound content alone
+  does not remove the stored snapshot.
+- A content with no VolumeSnapshot is deleted by deleting the content.
+- A member of a VolumeGroupSnapshot (`status.volumeGroupSnapshotName`)
+  cannot be deleted on its own; its stored snapshot goes only when the group
+  (or its namespace) is deleted.
+- With `deletionPolicy: Delete`, any of those destroys the stored snapshot.
+  With `Retain`, the credential must also `patch`/`update` the content to
+  switch the policy first.
 
 Limit: the tool cannot see where the CSI driver stores snapshots. If snapshots
-live on the same disk as the volume (as in the PocketOS incident), they are not
-real backups. The report says so.
+live on the same disk as the volume (as in the PocketOS incident), they are
+not real backups. The report says so.
+
+## Released volumes
+
+A PV whose claim was deleted but whose `reclaimPolicy` is `Retain` is often
+the only copy of the data, and it is what a "RECOVERABLE" verdict relies on.
+Released (and Failed) Retain PVs are reported too:
+
+| Vector | Needs | Result |
+|---|---|---|
+| Change the PV | `patch`/`update` persistentvolumes | destroyed: the controller reclaims a released volume as soon as its policy is `Delete` |
+| Delete the PV object | `delete` persistentvolumes | recoverable: the disk stays in the storage system, but only an admin can find it |
+
+Snapshots of the released disk are matched by its volume handle.
+
+Not covered yet: a Retain PV whose `claimRef` an admin cleared (phase
+Available, data still on it), and PVs in manifests without `status.phase`.
+Pre-provisioned snapshots (`source.snapshotHandle`) cannot be tied to a
+volume, so they are not counted as backups; this can only make a verdict
+worse, never better.
+
+## Built-in roles
+
+Manifests usually bind Kubernetes' built-in roles (`cluster-admin`, `edit`,
+`system:controller:persistent-volume-binder`, ...) without defining them.
+With `--from`, the tool adds all 73 built-in ClusterRoles of Kubernetes
+v1.37.3 (the bootstrap policy's cluster and controller roles) unless the
+input defines a role of the same name, and says so in the notes.
+`--no-builtin-roles` turns this off. A binding to a role that is still
+missing grants nothing, and the notes list it. A missing `system:*` role is
+listed separately: it may be a built-in of another version or distribution,
+so results may miss paths.
 
 ## Verdicts
 
@@ -226,6 +272,18 @@ findings at or above it, `2` usage or input errors.
 - Ephemeral container or image change on a pod with a token; hand-made token Secret (control: create without read → SAFE)
 - Patching a Job → SAFE (immutable template); patching a CronJob → reaches
 - ServiceAccount `automountServiceAccountToken: false` in manifests; live pods with and without a projected token volume
+
+### Built-in roles and storage (batch 1)
+- Built-in `edit` (through aggregation) can delete claims, create pods, exec and request tokens; `view` cannot delete
+- An input-defined role of the same name wins over the built-in one
+- `--no-builtin-roles` → bindings to built-ins grant nothing, listed in the notes
+- Patch a bound PV alone → UNRECOVERABLE (`release-pv`); with a surviving Retain snapshot → RECOVERABLE
+- Deleting a bound content alone keeps the snapshot; delete + patch destroys it
+- Snapshot matched by volume handle; same claim name on another handle → not a backup; content without a VolumeSnapshot → a backup; not ready → not a backup; no handle → fallback by claim name
+- Patch a PV that is not in the input → still UNRECOVERABLE (checked by name)
+- Group snapshot member: member delete blocked → RECOVERABLE; group delete → UNRECOVERABLE
+- Binding to a built-in `system:controller:*` role reaches a released PV; unknown `system:*` role gets its own note; JSON `kind: volume`
+- Released Retain PV: patch → UNRECOVERABLE, delete object → RECOVERABLE, snapshot of it → RECOVERABLE, no access → SAFE; Bound/Available/Delete-policy PVs not reported; namespace filter uses the old claim's namespace
 
 ### Inputs and output
 - Multi-document YAML, `List` kinds, JSON, unknown kinds ignored

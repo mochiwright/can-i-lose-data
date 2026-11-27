@@ -105,13 +105,18 @@ const (
 	readAll     = `{apiGroups: ["*"], resources: ["*"], verbs: [get, list, watch]}`
 )
 
-func run(t *testing.T, docs ...string) Result {
+func mustInventory(t *testing.T, docs ...string) *inventory.Inventory {
 	t.Helper()
 	inv := inventory.New()
 	if err := inv.AddManifests([]byte(strings.Join(docs, "\n---\n"))); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Run(inv, agent, Options{})
+	return inv
+}
+
+func run(t *testing.T, docs ...string) Result {
+	t.Helper()
+	res, err := Run(mustInventory(t, docs...), agent, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +150,9 @@ func TestVerdicts(t *testing.T) {
 		{"read-only", []string{claim("Delete"), grant("crb", readAll)}, Safe, nil},
 		{"delete pvc, Delete policy, no snapshot", []string{claim("Delete"), grant("rb", delPVC)}, Unrecoverable, []string{"delete-pvc"}},
 		{"delete pvc, Retain policy", []string{claim("Retain"), grant("rb", delPVC)}, Recoverable, []string{"delete-pvc"}},
-		{"delete pvc, Retain policy, can patch pv", []string{claim("Retain"), grant("crb", delPVC, patchPV)}, Unrecoverable, []string{"delete-pvc"}},
-		{"patch pv alone is not a vector", []string{claim("Retain"), grant("crb", patchPV)}, Safe, nil},
+		{"delete pvc, Retain policy, can patch pv", []string{claim("Retain"), grant("crb", delPVC, patchPV)}, Unrecoverable, []string{"delete-pvc", "release-pv"}},
+		{"patch pv alone releases and deletes the disk", []string{claim("Retain"), grant("crb", patchPV)}, Unrecoverable, []string{"release-pv"}},
+		{"patch pv alone, Retain snapshot survives", []string{claim("Retain"), snapshot("s1", "Retain", true), grant("crb", patchPV)}, Recoverable, []string{"release-pv"}},
 		{"delete pvc in other namespace only", []string{claim("Delete"),
 			strings.Replace(grant("rb", delPVC), "namespace: shop}\nsubjects", "namespace: other}\nsubjects", 1)}, Safe, nil},
 		{"delete namespace via rolebinding", []string{claim("Delete"), grant("rb", delNS)}, Unrecoverable, []string{"delete-namespace"}},
@@ -155,7 +161,8 @@ func TestVerdicts(t *testing.T) {
 		{"snapshot Delete but cannot delete it", []string{claim("Delete"), snapshot("s1", "Delete", true), grant("rb", delPVC)}, Recoverable, []string{"delete-pvc"}},
 		{"snapshot Retain, can patch content and delete snapshot", []string{claim("Delete"), snapshot("s1", "Retain", true), grant("crb", delPVC, delSnap, patchCont)}, Unrecoverable, []string{"delete-pvc"}},
 		{"snapshot Retain, can patch content but not delete", []string{claim("Delete"), snapshot("s1", "Retain", true), grant("crb", delPVC, patchCont)}, Recoverable, []string{"delete-pvc"}},
-		{"snapshot Delete, can delete content", []string{claim("Delete"), snapshot("s1", "Delete", true), grant("crb", delPVC, delCont)}, Unrecoverable, []string{"delete-pvc"}},
+		{"deleting a bound content alone keeps the snapshot", []string{claim("Delete"), snapshot("s1", "Delete", true), grant("crb", delPVC, delCont)}, Recoverable, []string{"delete-pvc"}},
+		{"bound content: delete plus patch destroys it", []string{claim("Delete"), snapshot("s1", "Delete", true), grant("crb", delPVC, delCont, patchCont)}, Unrecoverable, []string{"delete-pvc"}},
 		{"namespace delete also destroys Delete snapshots", []string{claim("Delete"), snapshot("s1", "Delete", true), grant("rb", delNS)}, Unrecoverable, []string{"delete-namespace"}},
 		{"namespace delete keeps Retain snapshots", []string{claim("Delete"), snapshot("s1", "Retain", true), grant("rb", delNS)}, Recoverable, []string{"delete-namespace"}},
 		{"snapshot not ready does not count", []string{claim("Delete"), snapshot("s1", "Retain", false), grant("rb", delPVC)}, Unrecoverable, []string{"delete-pvc"}},
@@ -180,7 +187,7 @@ func TestVerdicts(t *testing.T) {
 		{"ephemeral containers on mounting pod", []string{claim("Retain"), podMountingData, grant("rb", ephemeral)}, Unrecoverable, []string{"wipe-ephemeral-container"}},
 		{"cluster admin", []string{claim("Delete"), podMountingData, snapshot("s1", "Delete", true),
 			grant("crb", `{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}`)}, Unrecoverable,
-			[]string{"delete-pvc", "delete-namespace", "wipe-new-pod", "wipe-exec"}},
+			[]string{"delete-pvc", "delete-namespace", "release-pv", "wipe-new-pod", "wipe-exec"}},
 		{"unset reclaim policy defaults to Retain", []string{claim(""), grant("rb", delPVC)}, Recoverable, []string{"delete-pvc"}},
 	}
 	for _, tt := range tests {
@@ -271,7 +278,7 @@ func TestProofPathNamesTheGrant(t *testing.T) {
 	if step != want {
 		t.Fatalf("got  %q\nwant %q", step, want)
 	}
-	if f.Recovery[0] != "no VolumeSnapshot of this claim exists" {
+	if f.Recovery[0] != "no snapshot of this volume exists" {
 		t.Fatalf("got %q", f.Recovery[0])
 	}
 }

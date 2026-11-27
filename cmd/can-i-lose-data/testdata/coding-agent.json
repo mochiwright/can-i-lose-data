@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "subject": "serviceaccount prod/coding-agent",
   "reachable": [
     {
@@ -22,6 +22,7 @@
   },
   "findings": [
     {
+      "kind": "claim",
       "namespace": "prod",
       "name": "orders-db",
       "verdict": "unrecoverable",
@@ -48,6 +49,7 @@
       ]
     },
     {
+      "kind": "claim",
       "namespace": "prod",
       "name": "uploads",
       "verdict": "recoverable",
@@ -74,6 +76,7 @@
       ]
     },
     {
+      "kind": "claim",
       "namespace": "staging",
       "name": "scratch",
       "verdict": "safe",

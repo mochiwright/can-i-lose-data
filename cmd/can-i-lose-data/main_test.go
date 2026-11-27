@@ -59,7 +59,7 @@ func TestGoldenJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
 	}
-	if parsed["schemaVersion"] != float64(1) {
+	if parsed["schemaVersion"] != float64(2) {
 		t.Fatalf("schemaVersion: %v", parsed["schemaVersion"])
 	}
 	golden(t, "coding-agent.json", out)
@@ -131,5 +131,78 @@ func TestHelpAndVersion(t *testing.T) {
 	}
 	if code, out, _ := runCLI(t, "--version"); code != exitOK || strings.TrimSpace(out) != "dev" {
 		t.Fatalf("version: exit %d %q", code, out)
+	}
+}
+
+func TestBuiltinRoles(t *testing.T) {
+	dir := t.TempDir()
+	manifest := `
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: data, namespace: shop}
+spec: {volumeName: pv}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: pv}
+spec: {persistentVolumeReclaimPolicy: Delete}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: agent-edit, namespace: shop}
+subjects: [{kind: ServiceAccount, name: agent, namespace: shop}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
+`
+	if err := os.WriteFile(filepath.Join(dir, "m.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runCLI(t, "--from", dir, "--serviceaccount", "shop/agent")
+	if code != exitFindings || !strings.Contains(out, "built-in role(s) edit") || !strings.Contains(out, "UNRECOVERABLE  shop/data") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	code, out, _ = runCLI(t, "--from", dir, "--serviceaccount", "shop/agent", "--no-builtin-roles")
+	if code != exitOK || !strings.Contains(out, "roles that were not found, so they grant nothing here: ClusterRole edit") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if code, _, _ := runCLI(t, "--serviceaccount", "shop/agent", "--no-builtin-roles"); code != exitUsage {
+		t.Fatalf("--no-builtin-roles without --from: exit %d", code)
+	}
+}
+
+func TestSystemRolesAndVolumesInOutput(t *testing.T) {
+	dir := t.TempDir()
+	manifest := `
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: pv-old}
+spec: {persistentVolumeReclaimPolicy: Retain, claimRef: {namespace: shop, name: old}}
+status: {phase: Released}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: binder}
+subjects: [{kind: ServiceAccount, name: agent, namespace: shop}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:controller:persistent-volume-binder}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: vendor}
+subjects: [{kind: ServiceAccount, name: agent, namespace: shop}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:openshift:some-role}
+`
+	if err := os.WriteFile(filepath.Join(dir, "m.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runCLI(t, "--from", dir, "--serviceaccount", "shop/agent")
+	// The built-in persistent-volume-binder role can update PVs.
+	if code != exitFindings || !strings.Contains(out, "UNRECOVERABLE  persistentvolume/pv-old") || !strings.Contains(out, "released volume of claim shop/old") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "system roles that were not found: ClusterRole system:openshift:some-role") || strings.Contains(out, "so they grant nothing here") {
+		t.Fatalf("system role note:\n%s", out)
+	}
+	_, js, _ := runCLI(t, "--from", dir, "--serviceaccount", "shop/agent", "--output", "json")
+	if !strings.Contains(js, `"kind": "volume"`) || !strings.Contains(js, `"detail": "released volume of claim shop/old`) {
+		t.Fatalf("json:\n%s", js)
 	}
 }

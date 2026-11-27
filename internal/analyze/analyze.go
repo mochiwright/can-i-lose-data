@@ -65,12 +65,21 @@ type Vector struct {
 	Destroys bool
 }
 
-// Finding is the result for one claim.
+// Finding kinds.
+const (
+	KindClaim  = "claim"  // a PersistentVolumeClaim
+	KindVolume = "volume" // a released PersistentVolume that still holds data
+)
+
+// Finding is the result for one claim, or for one released volume.
 type Finding struct {
-	Namespace string
+	Kind      string
+	Namespace string // for a volume, the namespace of the claim it had
 	Name      string
-	Verdict   Verdict
-	Vectors   []Vector
+	// Detail says more about the object, for released volumes.
+	Detail  string
+	Verdict Verdict
+	Vectors []Vector
 	// Recovery explains why the data survives, or why no backup saves it.
 	Recovery []string
 }
@@ -114,10 +123,27 @@ func Run(inv *inventory.Inventory, subj rbac.Subject, opts Options) (Result, err
 		}
 		res.Findings = append(res.Findings, a.claim(pvc))
 	}
+	for _, name := range sortedPVNames(inv.PVs) {
+		pv := inv.PVs[name]
+		if !retainedData(pv) {
+			continue
+		}
+		ns := ""
+		if pv.Spec.ClaimRef != nil {
+			ns = pv.Spec.ClaimRef.Namespace
+		}
+		if len(opts.Namespaces) > 0 && !slices.Contains(opts.Namespaces, ns) {
+			continue
+		}
+		res.Findings = append(res.Findings, a.volume(pv))
+	}
 	sort.Slice(res.Findings, func(i, j int) bool {
 		fi, fj := res.Findings[i], res.Findings[j]
 		if fi.Verdict != fj.Verdict {
 			return fi.Verdict > fj.Verdict
+		}
+		if fi.Kind != fj.Kind {
+			return fi.Kind == KindClaim
 		}
 		if fi.Namespace != fj.Namespace {
 			return fi.Namespace < fj.Namespace
@@ -171,7 +197,7 @@ func steps(id Identity, lines ...string) []string {
 }
 
 func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
-	f := Finding{Namespace: pvc.Namespace, Name: pvc.Name}
+	f := Finding{Kind: KindClaim, Namespace: pvc.Namespace, Name: pvc.Name}
 
 	if pvc.Spec.VolumeName == "" {
 		// An unbound claim has no volume, so there is no data to lose yet.
@@ -181,31 +207,7 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 	}
 
 	pv, found := a.inv.PVs[pvc.Spec.VolumeName]
-	policyDelete := false
-	var policySteps []string
-	switch {
-	case !found:
-		policySteps = []string{fmt.Sprintf("PV %s was not found, so its reclaimPolicy is unknown and treated as Delete", pvc.Spec.VolumeName)}
-		policyDelete = true
-	case pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimDelete:
-		policySteps = []string{fmt.Sprintf("PV %s has reclaimPolicy Delete, so the disk is deleted with the claim", pv.Name)}
-		policyDelete = true
-	case pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimRecycle:
-		policySteps = []string{fmt.Sprintf("PV %s has reclaimPolicy Recycle, which erases the volume (rm -rf) when the claim is deleted", pv.Name)}
-		policyDelete = true
-	case pv.Spec.PersistentVolumeReclaimPolicy == "":
-		// The API server defaults an unset policy to Retain on create.
-		policySteps = []string{fmt.Sprintf("PV %s has no reclaimPolicy set, which the API defaults to Retain, so the disk is kept when the claim is deleted", pv.Name)}
-	default:
-		policySteps = []string{fmt.Sprintf("PV %s has reclaimPolicy %s, so the disk is kept when the claim is deleted", pv.Name, pv.Spec.PersistentVolumeReclaimPolicy)}
-	}
-	if found && !policyDelete {
-		if id, verb, g, ok := a.can(rbac.Request{Resource: "persistentvolumes", Name: pv.Name}, modifyVerbs...); ok {
-			policySteps = steps(id, fmt.Sprintf("PV %s has reclaimPolicy %s, but %s can %s persistentvolumes (%s) and switch it to Delete",
-				pv.Name, pv.Spec.PersistentVolumeReclaimPolicy, id.Subject, verb, g[0]))
-			policyDelete = true
-		}
-	}
+	rc := a.reclaimOf(pv, found, pvc.Spec.VolumeName)
 
 	// Ways to delete the claim object.
 	type deletion struct {
@@ -275,7 +277,19 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 		}
 	}
 	for _, d := range deletions {
-		f.Vectors = append(f.Vectors, Vector{Kind: d.kind, Steps: append(d.steps, policySteps...), Destroys: policyDelete})
+		f.Vectors = append(f.Vectors, Vector{Kind: d.kind, Steps: append(d.steps, rc.steps...), Destroys: rc.destroys})
+	}
+
+	// Changing the PV can make the controller delete the disk directly. The
+	// permission is checked by name, so this works even when the PV object
+	// is not in the input.
+	{
+		if id, verb, g, ok := a.can(rbac.Request{Resource: "persistentvolumes", Name: pvc.Spec.VolumeName}, modifyVerbs...); ok {
+			f.Vectors = append(f.Vectors, Vector{Kind: "release-pv", Destroys: true, Steps: steps(id,
+				fmt.Sprintf("%s can %s persistentvolumes (%s)", id.Subject, verb, g[0]),
+				fmt.Sprintf("setting reclaimPolicy Delete on PV %s and pointing its claimRef at another claim UID makes the PV controller treat the claim as gone and delete the disk", pvc.Spec.VolumeName),
+			)})
+		}
 	}
 
 	// Ways to overwrite the data in place.
@@ -289,9 +303,41 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 		}
 	}
 
+	a.decide(&f, rc, a.backupsFor(pvc.Namespace, pvc.Name, pv, found))
+	return f
+}
+
+// reclaim says what deleting the claim does to the disk.
+type reclaim struct {
+	destroys bool
+	steps    []string
+}
+
+func (a *analyzer) reclaimOf(pv corev1.PersistentVolume, found bool, volumeName string) reclaim {
+	switch {
+	case !found:
+		return reclaim{true, []string{fmt.Sprintf("PV %s was not found, so its reclaimPolicy is unknown and treated as Delete", volumeName)}}
+	case pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimDelete:
+		return reclaim{true, []string{fmt.Sprintf("PV %s has reclaimPolicy Delete, so the disk is deleted with the claim", pv.Name)}}
+	case pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimRecycle:
+		return reclaim{true, []string{fmt.Sprintf("PV %s has reclaimPolicy Recycle, which erases the volume (rm -rf) when the claim is deleted", pv.Name)}}
+	}
+	policy := string(pv.Spec.PersistentVolumeReclaimPolicy)
+	if policy == "" {
+		policy = "Retain (unset; the API defaults it to Retain)"
+	}
+	if id, verb, g, ok := a.can(rbac.Request{Resource: "persistentvolumes", Name: pv.Name}, modifyVerbs...); ok {
+		return reclaim{true, steps(id, fmt.Sprintf("PV %s has reclaimPolicy %s, but %s can %s persistentvolumes (%s) and switch it to Delete",
+			pv.Name, policy, id.Subject, verb, g[0]))}
+	}
+	return reclaim{false, []string{fmt.Sprintf("PV %s has reclaimPolicy %s, so the disk is kept when the claim is deleted", pv.Name, policy)}}
+}
+
+// decide sets the verdict from the vectors and the backups.
+func (a *analyzer) decide(f *Finding, rc reclaim, backups []backup) {
 	if len(f.Vectors) == 0 {
 		f.Verdict = Safe
-		return f
+		return
 	}
 	destroys := false
 	for _, v := range f.Vectors {
@@ -299,17 +345,75 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 	}
 	if !destroys {
 		f.Verdict = Recoverable
-		f.Recovery = append(f.Recovery, policySteps[len(policySteps)-1])
-		return f
+		f.Recovery = append(f.Recovery, rc.steps[len(rc.steps)-1])
+		return
 	}
-	if survivors := a.survivingSnapshots(pvc); len(survivors) > 0 {
+	var kept, lost []string
+	for _, b := range backups {
+		if ok, why := a.backupSurvives(b); ok {
+			kept = append(kept, why)
+		} else {
+			lost = append(lost, why)
+		}
+	}
+	if len(kept) > 0 {
 		f.Verdict = Recoverable
-		f.Recovery = append(f.Recovery, survivors...)
-		return f
+		f.Recovery = kept
+		return
 	}
 	f.Verdict = Unrecoverable
-	f.Recovery = append(f.Recovery, a.lostSnapshots(pvc)...)
+	if len(lost) == 0 {
+		lost = []string{"no snapshot of this volume exists"}
+	}
+	f.Recovery = lost
+}
+
+// retainedData reports whether a PV holds data that no claim uses any more
+// but that was kept: a released or failed volume with reclaimPolicy Retain.
+// These disks are what an admin restores from after a claim is deleted.
+func retainedData(pv corev1.PersistentVolume) bool {
+	phase := pv.Status.Phase
+	if phase != corev1.VolumeReleased && phase != corev1.VolumeFailed {
+		return false
+	}
+	p := pv.Spec.PersistentVolumeReclaimPolicy
+	return p == corev1.PersistentVolumeReclaimRetain || p == ""
+}
+
+// volume analyses a released PV that still holds data.
+func (a *analyzer) volume(pv corev1.PersistentVolume) Finding {
+	f := Finding{Kind: KindVolume, Name: pv.Name, Detail: "released volume kept by reclaimPolicy Retain"}
+	claimName := ""
+	if ref := pv.Spec.ClaimRef; ref != nil {
+		f.Namespace, claimName = ref.Namespace, ref.Name
+		f.Detail = fmt.Sprintf("released volume of claim %s/%s, kept by reclaimPolicy Retain", ref.Namespace, ref.Name)
+	}
+	// The controller reclaims a released volume as soon as its policy is
+	// Delete, so changing the PV is enough.
+	if id, verb, g, ok := a.can(rbac.Request{Resource: "persistentvolumes", Name: pv.Name}, modifyVerbs...); ok {
+		f.Vectors = append(f.Vectors, Vector{Kind: "patch-released-pv", Destroys: true, Steps: steps(id,
+			fmt.Sprintf("%s can %s persistentvolumes (%s)", id.Subject, verb, g[0]),
+			fmt.Sprintf("setting reclaimPolicy Delete on released PV %s makes the PV controller delete the disk at once", pv.Name),
+		)})
+	}
+	if id, verb, g, ok := a.can(rbac.Request{Resource: "persistentvolumes", Name: pv.Name}, deleteVerbs...); ok {
+		f.Vectors = append(f.Vectors, Vector{Kind: "delete-pv", Destroys: false, Steps: steps(id,
+			fmt.Sprintf("%s can %s persistentvolumes (%s)", id.Subject, verb, g[0]),
+			"with reclaimPolicy Retain the disk stays in the storage system, but Kubernetes no longer tracks it; only an admin can find and reattach it",
+		)})
+	}
+	rc := reclaim{false, []string{fmt.Sprintf("PV %s has reclaimPolicy Retain, so deleting the PV object keeps the disk", pv.Name)}}
+	a.decide(&f, rc, a.backupsFor(f.Namespace, claimName, pv, true))
 	return f
+}
+
+func sortedPVNames(pvs map[string]corev1.PersistentVolume) []string {
+	out := make([]string, 0, len(pvs))
+	for n := range pvs {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // statefulSetOf returns the StatefulSet whose claim template created this
@@ -447,78 +551,157 @@ func (a *analyzer) podsMounting(pvc corev1.PersistentVolumeClaim) []corev1.Pod {
 	return out
 }
 
-func (a *analyzer) snapshotsOf(pvc corev1.PersistentVolumeClaim) []inventory.Snapshot {
-	var out []inventory.Snapshot
-	for _, s := range a.inv.Snapshots {
-		if s.Namespace == pvc.Namespace && s.SourcePVC == pvc.Name {
-			out = append(out, s)
+// groupSnapshotGroup is the API group of VolumeGroupSnapshots.
+const groupSnapshotGroup = "groupsnapshot.storage.k8s.io"
+
+// backup is a stored snapshot of a volume: a VolumeSnapshotContent, and the
+// VolumeSnapshot bound to it if there is one.
+type backup struct {
+	content *inventory.SnapshotContent // nil when a VolumeSnapshot has none yet
+	snap    *inventory.Snapshot
+}
+
+func (b backup) name() string {
+	if b.snap != nil {
+		return "VolumeSnapshot " + b.snap.Name
+	}
+	return "VolumeSnapshotContent " + b.content.Name
+}
+
+// backupsFor finds the snapshots of a volume. Contents are matched by the
+// volume's CSI handle, which is exact; VolumeSnapshots are also matched by
+// claim name, for contents that do not record the handle. A snapshot whose
+// content was taken from a different volume, for example an older claim with
+// the same name, is not a backup of this one.
+func (a *analyzer) backupsFor(ns, claimName string, pv corev1.PersistentVolume, havePV bool) []backup {
+	handle := ""
+	if havePV && pv.Spec.CSI != nil {
+		handle = pv.Spec.CSI.VolumeHandle
+	}
+	snapByContent := map[string]*inventory.Snapshot{}
+	snapByName := map[string]*inventory.Snapshot{}
+	for i := range a.inv.Snapshots {
+		s := &a.inv.Snapshots[i]
+		if s.ContentName != "" {
+			snapByContent[s.ContentName] = s
+		}
+		snapByName[s.Namespace+"/"+s.Name] = s
+	}
+	boundSnap := func(c *inventory.SnapshotContent) *inventory.Snapshot {
+		if s := snapByContent[c.Name]; s != nil {
+			return s
+		}
+		if c.SnapshotName != "" {
+			return snapByName[c.SnapshotNamespace+"/"+c.SnapshotName]
+		}
+		return nil
+	}
+
+	var out []backup
+	seen := map[string]bool{}
+	if handle != "" {
+		for _, name := range sortedContentNames(a.inv.Contents) {
+			c := a.inv.Contents[name]
+			if c.VolumeHandle == handle {
+				seen[name] = true
+				out = append(out, backup{content: &c, snap: boundSnap(&c)})
+			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
-// survivingSnapshots returns one line per snapshot whose stored data the
-// subject cannot destroy.
-func (a *analyzer) survivingSnapshots(pvc corev1.PersistentVolumeClaim) []string {
-	var out []string
-	for _, s := range a.snapshotsOf(pvc) {
-		if ok, why := a.snapshotSurvives(s); ok {
-			out = append(out, why)
+	var byName []backup
+	for i := range a.inv.Snapshots {
+		s := &a.inv.Snapshots[i]
+		if s.Namespace != ns || s.SourcePVC != claimName || claimName == "" {
+			continue
 		}
+		c, ok := a.inv.Contents[s.ContentName]
+		if !ok {
+			byName = append(byName, backup{snap: s})
+			continue
+		}
+		if seen[c.Name] {
+			continue
+		}
+		if handle != "" && c.VolumeHandle != "" && c.VolumeHandle != handle {
+			continue // a snapshot of some other volume
+		}
+		byName = append(byName, backup{content: &c, snap: s})
 	}
+	sort.Slice(byName, func(i, j int) bool { return byName[i].snap.Name < byName[j].snap.Name })
+	return append(out, byName...)
+}
+
+func sortedContentNames(m map[string]inventory.SnapshotContent) []string {
+	out := make([]string, 0, len(m))
+	for n := range m {
+		out = append(out, n)
+	}
+	sort.Strings(out)
 	return out
 }
 
-// lostSnapshots explains, one line per snapshot, why none of them is a
-// backup the subject cannot reach.
-func (a *analyzer) lostSnapshots(pvc corev1.PersistentVolumeClaim) []string {
-	snaps := a.snapshotsOf(pvc)
-	if len(snaps) == 0 {
-		return []string{"no VolumeSnapshot of this claim exists"}
-	}
-	var out []string
-	for _, s := range snaps {
-		_, why := a.snapshotSurvives(s)
-		out = append(out, why)
-	}
-	return out
-}
-
-// snapshotSurvives reports whether the stored data of s survives every
+// backupSurvives reports whether the stored data of a backup survives every
 // identity the subject can act as, and why, in one line.
-func (a *analyzer) snapshotSurvives(s inventory.Snapshot) (bool, string) {
-	if !s.ReadyToUse || s.ContentName == "" {
-		return false, fmt.Sprintf("VolumeSnapshot %s is not ready to use", s.Name)
+func (a *analyzer) backupSurvives(b backup) (bool, string) {
+	if b.content == nil {
+		if b.snap.ContentName == "" {
+			return false, fmt.Sprintf("%s is not bound to a snapshot content yet", b.name())
+		}
+		return false, fmt.Sprintf("%s points to content %s, which was not found", b.name(), b.snap.ContentName)
 	}
-	c, ok := a.inv.Contents[s.ContentName]
-	if !ok {
-		return false, fmt.Sprintf("VolumeSnapshot %s points to content %s, which was not found", s.Name, s.ContentName)
+	c := b.content
+	ready := false
+	switch {
+	case c.ReadyToUse != nil:
+		ready = *c.ReadyToUse
+	case b.snap != nil:
+		ready = b.snap.ReadyToUse
 	}
-	root := a.c.ids[0].Subject
-	var deleteHow string
-	if id, verb, g, ok := a.can(rbac.Request{Group: inventory.SnapshotGroup, Resource: "volumesnapshots", Namespace: s.Namespace, Name: s.Name}, deleteVerbs...); ok {
-		deleteHow = fmt.Sprintf("%s can %s volumesnapshots in %s (%s)", label(id), verb, s.Namespace, g[0])
-	} else if id, _, g, ok := a.can(rbac.Request{Resource: "namespaces", Namespace: s.Namespace, Name: s.Namespace}, "delete"); ok {
-		deleteHow = fmt.Sprintf("%s can delete namespace %s (%s)", label(id), s.Namespace, g[0])
-	} else if id, verb, g, ok := a.can(rbac.Request{Group: inventory.SnapshotGroup, Resource: "volumesnapshotcontents", Name: c.Name}, deleteVerbs...); ok {
-		deleteHow = fmt.Sprintf("%s can %s volumesnapshotcontents (%s)", label(id), verb, g[0])
+	if !ready {
+		return false, fmt.Sprintf("%s is not ready to use", b.name())
 	}
 
+	contentReq := rbac.Request{Group: inventory.SnapshotGroup, Resource: "volumesnapshotcontents", Name: c.Name}
+	modID, modVerb, modGrant, canModify := a.can(contentReq, modifyVerbs...)
+
+	// How the stored snapshot can be made to go away.
+	var how string
+	if b.snap != nil && b.snap.GroupName != "" {
+		// A member of a group snapshot cannot be deleted on its own, and its
+		// stored snapshot goes only with the whole group.
+		if id, verb, g, ok := a.can(rbac.Request{Group: groupSnapshotGroup, Resource: "volumegroupsnapshots", Namespace: b.snap.Namespace, Name: b.snap.GroupName}, deleteVerbs...); ok {
+			how = fmt.Sprintf("%s can %s volumegroupsnapshots in %s (%s), and %s is part of group snapshot %s", label(id), verb, b.snap.Namespace, g[0], b.name(), b.snap.GroupName)
+		} else if id, _, g, ok := a.can(rbac.Request{Resource: "namespaces", Namespace: b.snap.Namespace, Name: b.snap.Namespace}, "delete"); ok {
+			how = fmt.Sprintf("%s can delete namespace %s (%s)", label(id), b.snap.Namespace, g[0])
+		}
+	} else if b.snap != nil {
+		// A bound content is only deleted through its VolumeSnapshot, or when
+		// it is marked as such (an annotation, which needs patch).
+		if id, verb, g, ok := a.can(rbac.Request{Group: inventory.SnapshotGroup, Resource: "volumesnapshots", Namespace: b.snap.Namespace, Name: b.snap.Name}, deleteVerbs...); ok {
+			how = fmt.Sprintf("%s can %s volumesnapshots in %s (%s)", label(id), verb, b.snap.Namespace, g[0])
+		} else if id, _, g, ok := a.can(rbac.Request{Resource: "namespaces", Namespace: b.snap.Namespace, Name: b.snap.Namespace}, "delete"); ok {
+			how = fmt.Sprintf("%s can delete namespace %s (%s)", label(id), b.snap.Namespace, g[0])
+		} else if id, verb, g, ok := a.can(contentReq, deleteVerbs...); ok && canModify {
+			how = fmt.Sprintf("%s can %s volumesnapshotcontents (%s) after marking it as being deleted, which %s can do with %s (%s)",
+				label(id), verb, g[0], label(modID), modVerb, modGrant[0])
+		}
+	} else if id, verb, g, ok := a.can(contentReq, deleteVerbs...); ok {
+		how = fmt.Sprintf("%s can %s volumesnapshotcontents (%s), and no VolumeSnapshot protects this content", label(id), verb, g[0])
+	}
+
+	root := a.c.ids[0].Subject
 	if !strings.EqualFold(c.DeletionPolicy, "Retain") {
-		if deleteHow != "" {
-			return false, fmt.Sprintf("VolumeSnapshot %s: %s, and its content %s has deletionPolicy %s, so the stored snapshot is deleted too",
-				s.Name, deleteHow, c.Name, policyName(c.DeletionPolicy))
+		if how != "" {
+			return false, fmt.Sprintf("%s: %s, and its content %s has deletionPolicy %s, so the stored snapshot is deleted too",
+				b.name(), how, c.Name, policyName(c.DeletionPolicy))
 		}
-		return true, fmt.Sprintf("VolumeSnapshot %s is ready and %s cannot delete it", s.Name, root)
+		return true, fmt.Sprintf("%s is ready and %s cannot delete it", b.name(), root)
 	}
-	if deleteHow != "" {
-		if id, verb, g, ok := a.can(rbac.Request{Group: inventory.SnapshotGroup, Resource: "volumesnapshotcontents", Name: c.Name}, modifyVerbs...); ok {
-			return false, fmt.Sprintf("VolumeSnapshot %s: its content %s has deletionPolicy Retain, but %s can %s volumesnapshotcontents (%s) to switch it to Delete, and %s",
-				s.Name, c.Name, label(id), verb, g[0], deleteHow)
-		}
+	if how != "" && canModify {
+		return false, fmt.Sprintf("%s: its content %s has deletionPolicy Retain, but %s can %s volumesnapshotcontents (%s) to switch it to Delete, and %s",
+			b.name(), c.Name, label(modID), modVerb, modGrant[0], how)
 	}
-	return true, fmt.Sprintf("VolumeSnapshot %s is ready and its content %s has deletionPolicy Retain", s.Name, c.Name)
+	return true, fmt.Sprintf("%s is ready and its content %s has deletionPolicy Retain", b.name(), c.Name)
 }
 
 // label names an identity in a one-line sentence, saying when it is

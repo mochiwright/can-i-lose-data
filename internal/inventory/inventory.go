@@ -17,12 +17,23 @@ type Snapshot struct {
 	SourcePVC   string // spec.source.persistentVolumeClaimName
 	ContentName string // status.boundVolumeSnapshotContentName
 	ReadyToUse  bool
+	// GroupName is status.volumeGroupSnapshotName, set when the snapshot is
+	// a member of a VolumeGroupSnapshot.
+	GroupName string
 }
 
 // SnapshotContent is the part of a VolumeSnapshotContent that matters here.
 type SnapshotContent struct {
 	Name           string
 	DeletionPolicy string // "Delete" or "Retain"
+	// VolumeHandle is the CSI handle of the volume it was taken from
+	// (spec.source.volumeHandle). It is empty for pre-provisioned snapshots.
+	VolumeHandle string
+	// SnapshotNamespace and SnapshotName are spec.volumeSnapshotRef.
+	SnapshotNamespace string
+	SnapshotName      string
+	// ReadyToUse is status.readyToUse, or nil when the status is unknown.
+	ReadyToUse *bool
 }
 
 // Workload names an object that creates pods from a template the subject

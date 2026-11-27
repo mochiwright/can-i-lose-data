@@ -86,6 +86,7 @@ can-i-lose-data --serviceaccount prod/coding-agent --output json --namespace pro
 | `--namespace ns` | Only analyse claims in this namespace (repeatable) |
 | `--output text\|json` | Output format (JSON has a `schemaVersion`) |
 | `--fail-on unrecoverable\|recoverable\|never` | When to exit with code 1 (default `unrecoverable`) |
+| `--no-builtin-roles` | With `--from`, do not add Kubernetes' built-in roles |
 
 Exit codes: `0` no findings at or above `--fail-on`, `1` findings, `2` usage
 or input error.
@@ -102,6 +103,7 @@ For every bound PersistentVolumeClaim:
 |---|---|---|
 | Delete the claim | `delete` PVCs in its namespace | reclaimPolicy is `Delete` or `Recycle`, or the credential can patch the PV to `Delete` |
 | Delete the namespace | `delete` that namespace (a RoleBinding in it is enough) | same |
+| Release the PV | `patch`/`update` the PV | always: the PV controller can be made to delete the disk |
 | Delete an owner | `delete` an object in the claim's `ownerReferences` | same |
 | Delete or scale down the StatefulSet | `delete`, or `patch`/`update` (incl. `statefulsets/scale`), with `whenDeleted`/`whenScaled: Delete` | same |
 | Overwrite via a new pod | `create` pods or a pod controller, or `patch`/`update` an existing Deployment, Job, CronJob, ... | always |
@@ -120,10 +122,18 @@ UNRECOVERABLE  shop/orders-db
     -> PV pv-orders has reclaimPolicy Delete, so the disk is deleted with the claim
 ```
 
-A VolumeSnapshot counts as a real backup only if it is ready and the
-credential cannot destroy its stored data: through deleting the snapshot, its
-namespace or its content (when the content's `deletionPolicy` is `Delete`), or
-by first patching a `Retain` content to `Delete`.
+Snapshots are matched to a volume by its CSI volume handle, so an old
+snapshot of a recreated claim with the same name is never mistaken for a
+backup. A snapshot counts only if it is ready and the credential cannot
+destroy the stored data (by deleting the VolumeSnapshot, its namespace, or a
+marked content, or by first switching a `Retain` content to `Delete`).
+
+Released PVs that `reclaimPolicy: Retain` kept after their claim was deleted
+are checked too: they are often the only copy of the data.
+
+With `--from`, Kubernetes' built-in roles (`cluster-admin`, `admin`, `edit`,
+`view`) are added when the manifests bind them without defining them, since
+every cluster has them. Turn this off with `--no-builtin-roles`.
 
 RBAC is evaluated offline, following the API server's rules: RoleBinding
 scope, wildcards, `resourceNames`, subresources, group subjects such as
@@ -146,8 +156,6 @@ The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Roadmap
 
-- Kubernetes' built-in roles (`cluster-admin`, `admin`, `edit`, `view`)
-  when reading manifests that only reference them
 - Node-level paths (hostPath, `nodes/proxy`) and CSR-based identities
 - Velero backups and backup storage locations
 - SARIF output and a GitHub Action

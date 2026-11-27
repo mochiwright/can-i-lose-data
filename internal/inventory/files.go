@@ -216,7 +216,9 @@ func SnapshotFromUnstructured(u *unstructured.Unstructured) Snapshot {
 	src, _, _ := unstructured.NestedString(u.Object, "spec", "source", "persistentVolumeClaimName")
 	content, _, _ := unstructured.NestedString(u.Object, "status", "boundVolumeSnapshotContentName")
 	ready, _, _ := unstructured.NestedBool(u.Object, "status", "readyToUse")
+	group, _, _ := unstructured.NestedString(u.Object, "status", "volumeGroupSnapshotName")
 	return Snapshot{
+		GroupName:   group,
 		Namespace:   u.GetNamespace(),
 		Name:        u.GetName(),
 		SourcePVC:   src,
@@ -227,8 +229,21 @@ func SnapshotFromUnstructured(u *unstructured.Unstructured) Snapshot {
 
 // ContentFromUnstructured copies the fields the analysis uses.
 func ContentFromUnstructured(u *unstructured.Unstructured) SnapshotContent {
-	policy, _, _ := unstructured.NestedString(u.Object, "spec", "deletionPolicy")
-	return SnapshotContent{Name: u.GetName(), DeletionPolicy: policy}
+	str := func(path ...string) string {
+		v, _, _ := unstructured.NestedString(u.Object, path...)
+		return v
+	}
+	c := SnapshotContent{
+		Name:              u.GetName(),
+		DeletionPolicy:    str("spec", "deletionPolicy"),
+		VolumeHandle:      str("spec", "source", "volumeHandle"),
+		SnapshotNamespace: str("spec", "volumeSnapshotRef", "namespace"),
+		SnapshotName:      str("spec", "volumeSnapshotRef", "name"),
+	}
+	if ready, found, err := unstructured.NestedBool(u.Object, "status", "readyToUse"); found && err == nil {
+		c.ReadyToUse = &ready
+	}
+	return c
 }
 
 func appendTyped[T any](u *unstructured.Unstructured, dst *[]T) error {
