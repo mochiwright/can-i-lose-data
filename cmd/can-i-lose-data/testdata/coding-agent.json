@@ -1,6 +1,20 @@
 {
   "schemaVersion": 1,
   "subject": "serviceaccount prod/coding-agent",
+  "reachable": [
+    {
+      "subject": "serviceaccount prod/default",
+      "path": [
+        "serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and such a pod can run as serviceaccount prod/default"
+      ]
+    },
+    {
+      "subject": "serviceaccount prod/readonly-agent",
+      "path": [
+        "serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and such a pod can run as serviceaccount prod/readonly-agent"
+      ]
+    }
+  ],
   "summary": {
     "recoverable": 1,
     "safe": 1,

@@ -107,6 +107,19 @@ For every bound PersistentVolumeClaim:
 | Overwrite via a new pod | `create` pods or a pod controller, or `patch`/`update` an existing Deployment, Job, CronJob, ... | always |
 | Overwrite via an existing pod | `pods/exec`, `pods/attach`, `pods/ephemeralcontainers`, or patching the pod's image, on a pod that mounts it | always |
 
+The credential is not checked alone. The tool first finds every identity it
+can **become**: by creating a pod that runs as another ServiceAccount, by
+exec into a pod, by requesting or reading a token, by impersonation, or by
+`bind`/`escalate` on roles. Every check runs for all of them, and the proof
+path shows the chain:
+
+```text
+UNRECOVERABLE  shop/orders-db
+  * serviceaccount botkube/botkube-sa can impersonate any user (...); it can also impersonate group system:masters (...)
+    -> user an impersonated user can delete persistentvolumeclaims in shop (group system:masters -> superuser, RBAC does not apply)
+    -> PV pv-orders has reclaimPolicy Delete, so the disk is deleted with the claim
+```
+
 A VolumeSnapshot counts as a real backup only if it is ready and the
 credential cannot destroy its stored data: through deleting the snapshot, its
 namespace or its content (when the content's `deletionPolicy` is `Delete`), or
@@ -133,8 +146,9 @@ The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Roadmap
 
-- Privilege-escalation paths (`bind`, `escalate`, `impersonate`, reading
-  ServiceAccount tokens)
+- Kubernetes' built-in roles (`cluster-admin`, `admin`, `edit`, `view`)
+  when reading manifests that only reference them
+- Node-level paths (hostPath, `nodes/proxy`) and CSR-based identities
 - Velero backups and backup storage locations
 - SARIF output and a GitHub Action
 - A generated least-privilege Role for the analysed credential

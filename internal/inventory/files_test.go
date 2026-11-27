@@ -147,3 +147,36 @@ func FuzzAddManifests(f *testing.F) {
 		_ = New().AddManifests(data) // must never panic
 	})
 }
+
+func TestServiceAccountsAndTokenSecrets(t *testing.T) {
+	inv := New()
+	err := inv.AddManifests([]byte(`
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: deployer, namespace: ci}
+---
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata: {name: deployer-token, namespace: ci, annotations: {kubernetes.io/service-account.name: deployer}}
+data: {token: c2VjcmV0}
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata: {name: db-password, namespace: ci}
+data: {password: c2VjcmV0}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.ServiceAccounts) != 1 || inv.ServiceAccounts[0].Name != "deployer" {
+		t.Fatalf("service accounts: %+v", inv.ServiceAccounts)
+	}
+	want := []TokenSecret{{Namespace: "ci", Name: "deployer-token", ServiceAccount: "deployer"}}
+	if len(inv.TokenSecrets) != 1 || inv.TokenSecrets[0] != want[0] {
+		t.Fatalf("token secrets: %+v", inv.TokenSecrets)
+	}
+	// TokenSecret has no field for secret data, so nothing else to check:
+	// the type itself guarantees tokens are never kept.
+}

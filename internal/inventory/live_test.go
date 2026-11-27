@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -50,7 +51,7 @@ func TestLoadFromClients(t *testing.T) {
 		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "rb", Namespace: "shop"}},
 		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "crb"}},
 	)
-	inv, notes, err := loadFromClients(context.Background(), cs, fakeDynamic(snapshotObjects()...))
+	inv, notes, err := loadFromClients(context.Background(), cs, fakeDynamic(snapshotObjects()...), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestLoadFromClientsWithoutSnapshotAPI(t *testing.T) {
 	dyn.PrependReactor("list", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewNotFound(schema.GroupResource{Group: SnapshotGroup, Resource: "volumesnapshots"}, "")
 	})
-	_, notes, err := loadFromClients(context.Background(), fake.NewSimpleClientset(), dyn)
+	_, notes, err := loadFromClients(context.Background(), fake.NewSimpleClientset(), dyn, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestLoadFromClientsForbidden(t *testing.T) {
 	cs.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "", nil)
 	})
-	_, _, err := loadFromClients(context.Background(), cs, fakeDynamic())
+	_, _, err := loadFromClients(context.Background(), cs, fakeDynamic(), nil)
 	if err == nil || !strings.Contains(err.Error(), "needs list access to pods") {
 		t.Fatalf("got %v", err)
 	}
@@ -94,5 +95,51 @@ func TestLoadFromClientsForbidden(t *testing.T) {
 func TestRESTConfig(t *testing.T) {
 	if _, err := RESTConfig("does-not-exist", ""); err == nil {
 		t.Fatal("missing kubeconfig must fail")
+	}
+}
+
+func TestLoadTokenSecretMetadata(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := metav1.AddMetaToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	tok := &metav1.PartialObjectMetadata{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{Name: "deployer-token", Namespace: "ci",
+			Annotations: map[string]string{corev1.ServiceAccountNameKey: "deployer"}},
+	}
+	md := metadatafake.NewSimpleMetadataClient(scheme, tok)
+	var sawSelector string
+	md.PrependReactor("list", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		sawSelector = a.(k8stesting.ListAction).GetListRestrictions().Fields.String()
+		return false, nil, nil
+	})
+	inv, _, err := loadFromClients(context.Background(), fake.NewSimpleClientset(), fakeDynamic(), md)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sawSelector != "type=kubernetes.io/service-account-token" {
+		t.Fatalf("secrets must be filtered by type on the server, got selector %q", sawSelector)
+	}
+	if len(inv.TokenSecrets) != 1 || inv.TokenSecrets[0].ServiceAccount != "deployer" {
+		t.Fatalf("got %+v", inv.TokenSecrets)
+	}
+}
+
+func TestSecretsForbiddenIsANote(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := metav1.AddMetaToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	md := metadatafake.NewSimpleMetadataClient(scheme)
+	md.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", nil)
+	})
+	_, notes, err := loadFromClients(context.Background(), fake.NewSimpleClientset(), fakeDynamic(), md)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "token Secrets were not checked") {
+		t.Fatalf("notes: %v", notes)
 	}
 }

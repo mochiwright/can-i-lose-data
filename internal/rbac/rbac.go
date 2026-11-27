@@ -10,11 +10,16 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 )
+
+// SuperuserGroup is the group the API server authorizes for everything,
+// before RBAC is consulted.
+const SuperuserGroup = "system:masters"
 
 // Subject is the identity being analysed.
 type Subject struct {
@@ -71,12 +76,53 @@ type Grant struct {
 
 func (g Grant) String() string { return g.Binding + " -> " + g.Role }
 
-// Evaluator answers RBAC questions for a fixed set of RBAC objects.
+// HypotheticalMarker starts the name of a binding that does not exist yet
+// but that the subject could create.
+const HypotheticalMarker = "<would be created"
+
+// Hypothetical reports whether the grant needs a binding to be created first.
+func (g Grant) Hypothetical() bool { return strings.Contains(g.Binding, HypotheticalMarker) }
+
+// Evaluator answers RBAC questions for a fixed set of RBAC objects. It is
+// not safe for concurrent use.
 type Evaluator struct {
 	roles        map[string]rbacv1.Role // key namespace/name
 	clusterRoles map[string][]rbacv1.PolicyRule
 	rbs          []rbacv1.RoleBinding
 	crbs         []rbacv1.ClusterRoleBinding
+
+	// bySubject caches the bindings that name each subject, because the
+	// same subjects are asked about many times.
+	bySubject map[string]*subjectBindings
+}
+
+type subjectBindings struct {
+	crbs []*rbacv1.ClusterRoleBinding
+	rbs  map[string][]*rbacv1.RoleBinding // by namespace
+}
+
+func (e *Evaluator) bindingsFor(subj Subject) *subjectBindings {
+	key := subj.User + "|" + strings.Join(subj.Groups, ",")
+	if subj.ServiceAccount != nil {
+		key += "|sa:" + subj.ServiceAccount.Namespace + "/" + subj.ServiceAccount.Name
+	}
+	if sb, ok := e.bySubject[key]; ok {
+		return sb
+	}
+	sb := &subjectBindings{rbs: map[string][]*rbacv1.RoleBinding{}}
+	for i := range e.crbs {
+		if bindsSubject(e.crbs[i].Subjects, "", subj) {
+			sb.crbs = append(sb.crbs, &e.crbs[i])
+		}
+	}
+	for i := range e.rbs {
+		rb := &e.rbs[i]
+		if bindsSubject(rb.Subjects, rb.Namespace, subj) {
+			sb.rbs[rb.Namespace] = append(sb.rbs[rb.Namespace], rb)
+		}
+	}
+	e.bySubject[key] = sb
+	return sb
 }
 
 // NewEvaluator indexes the RBAC objects. ClusterRole aggregation rules are
@@ -87,6 +133,7 @@ func NewEvaluator(roles []rbacv1.Role, clusterRoles []rbacv1.ClusterRole, rbs []
 		clusterRoles: map[string][]rbacv1.PolicyRule{},
 		rbs:          rbs,
 		crbs:         crbs,
+		bySubject:    map[string]*subjectBindings{},
 	}
 	for _, r := range roles {
 		e.roles[r.Namespace+"/"+r.Name] = r
@@ -182,11 +229,13 @@ func (e *Evaluator) Allowed(subj Subject, req Request) []Grant {
 	if req.Verb == "deletecollection" || req.Verb == "list" {
 		req.Name = ""
 	}
+	// Members of system:masters are authorized before RBAC runs.
+	if slices.Contains(subj.Groups, SuperuserGroup) {
+		return []Grant{{Binding: "group " + SuperuserGroup, Role: "superuser, RBAC does not apply"}}
+	}
 	var grants []Grant
-	for _, crb := range e.crbs {
-		if !bindsSubject(crb.Subjects, "", subj) {
-			continue
-		}
+	sb := e.bindingsFor(subj)
+	for _, crb := range sb.crbs {
 		if crb.RoleRef.Kind != "ClusterRole" {
 			continue // the API rejects anything else
 		}
@@ -199,10 +248,7 @@ func (e *Evaluator) Allowed(subj Subject, req Request) []Grant {
 	}
 	// RoleBindings only apply to requests inside their namespace.
 	if req.Namespace != "" {
-		for _, rb := range e.rbs {
-			if rb.Namespace != req.Namespace || !bindsSubject(rb.Subjects, rb.Namespace, subj) {
-				continue
-			}
+		for _, rb := range sb.rbs[req.Namespace] {
 			var rules []rbacv1.PolicyRule
 			var role string
 			switch rb.RoleRef.Kind {
@@ -222,7 +268,15 @@ func (e *Evaluator) Allowed(subj Subject, req Request) []Grant {
 			}
 		}
 	}
-	sort.Slice(grants, func(i, j int) bool { return grants[i].String() < grants[j].String() })
+	// Grants through existing bindings come before ones that would first
+	// have to be created, so the simplest explanation is shown first.
+	sort.SliceStable(grants, func(i, j int) bool {
+		hi, hj := grants[i].Hypothetical(), grants[j].Hypothetical()
+		if hi != hj {
+			return !hi
+		}
+		return grants[i].String() < grants[j].String()
+	})
 	return grants
 }
 
@@ -236,6 +290,12 @@ func (e *Evaluator) AllowedAny(subj Subject, req Request, verbs ...string) (stri
 		}
 	}
 	return "", nil
+}
+
+// Binds reports whether a binding's subjects include subj. bindingNamespace
+// is the RoleBinding's namespace, or "" for a ClusterRoleBinding.
+func Binds(subjects []rbacv1.Subject, bindingNamespace string, subj Subject) bool {
+	return bindsSubject(subjects, bindingNamespace, subj)
 }
 
 func bindsSubject(subjects []rbacv1.Subject, bindingNamespace string, subj Subject) bool {

@@ -1,5 +1,9 @@
 can-i-lose-data: serviceaccount prod/coding-agent
 
+Can also act as 2 other identities:
+  - serviceaccount prod/default, via: serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and such a pod can run as serviceaccount prod/default
+  - serviceaccount prod/readonly-agent, via: serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and such a pod can run as serviceaccount prod/readonly-agent
+
 UNRECOVERABLE  prod/orders-db
   * serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
     -> PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim

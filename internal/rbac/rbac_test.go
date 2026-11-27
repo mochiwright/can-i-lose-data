@@ -323,3 +323,27 @@ func TestDeletecollectionIgnoresName(t *testing.T) {
 		t.Fatalf("deletecollection with resourceNames must be denied, got %v", g)
 	}
 }
+
+func TestSuperuserGroupBypassesRBAC(t *testing.T) {
+	e := mustEval(t, nil, nil, nil, nil)
+	su := Subject{User: "root", Groups: []string{SuperuserGroup}}
+	g := e.Allowed(su, Request{Verb: "delete", Resource: "persistentvolumes", Name: "pv"})
+	if len(g) != 1 || g[0].Binding != "group system:masters" {
+		t.Fatalf("got %v", g)
+	}
+	if e.Allowed(Subject{User: "root"}, Request{Verb: "delete", Resource: "persistentvolumes", Name: "pv"}) != nil {
+		t.Fatal("a user outside system:masters must not be a superuser")
+	}
+}
+
+func TestRealGrantsSortBeforeHypothetical(t *testing.T) {
+	crs := []rbacv1.ClusterRole{{ObjectMeta: meta("", "del"), Rules: []rbacv1.PolicyRule{deletePVC}}}
+	e := mustEval(t, nil, crs, nil, []rbacv1.ClusterRoleBinding{
+		{ObjectMeta: meta("", HypotheticalMarker+": made up>"), Subjects: []rbacv1.Subject{sa("shop", "agent")}, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "del"}},
+		{ObjectMeta: meta("", "zzz-real"), Subjects: []rbacv1.Subject{sa("shop", "agent")}, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "del"}},
+	})
+	g := e.Allowed(agent, pvcReq("shop"))
+	if len(g) != 2 || g[0].Binding != "ClusterRoleBinding zzz-real" || !g[1].Hypothetical() {
+		t.Fatalf("got %v", g)
+	}
+}

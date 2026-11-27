@@ -13,10 +13,31 @@ import (
 // SchemaVersion is bumped when the JSON shape changes incompatibly.
 const SchemaVersion = 1
 
+// maxReachableShown caps the identity list in text output.
+const maxReachableShown = 10
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
 // Text writes the human-readable report.
 func Text(w io.Writer, r analyze.Result) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "can-i-lose-data: %s\n\n", r.Subject)
+	if n := len(r.Reachable); n > 0 {
+		fmt.Fprintf(&b, "Can also act as %d other identit%s:\n", n, plural(n, "y", "ies"))
+		for i, id := range r.Reachable {
+			if i == maxReachableShown {
+				fmt.Fprintf(&b, "  ... and %d more (use --output json for all)\n", n-i)
+				break
+			}
+			fmt.Fprintf(&b, "  - %s, via: %s\n", id.Subject, id.Path[len(id.Path)-1])
+		}
+		b.WriteString("\n")
+	}
 	counts := map[analyze.Verdict]int{}
 	for _, f := range r.Findings {
 		counts[f.Verdict]++
@@ -71,9 +92,15 @@ type jsonFinding struct {
 	Recovery  []string     `json:"recovery"`
 }
 
+type jsonIdentity struct {
+	Subject string   `json:"subject"`
+	Path    []string `json:"path"`
+}
+
 type jsonReport struct {
 	SchemaVersion int            `json:"schemaVersion"`
 	Subject       string         `json:"subject"`
+	Reachable     []jsonIdentity `json:"reachable"`
 	Summary       map[string]int `json:"summary"`
 	Findings      []jsonFinding  `json:"findings"`
 	Notes         []string       `json:"notes"`
@@ -85,8 +112,12 @@ func JSON(w io.Writer, r analyze.Result) error {
 		SchemaVersion: SchemaVersion,
 		Subject:       r.Subject,
 		Summary:       map[string]int{"unrecoverable": 0, "recoverable": 0, "safe": 0},
+		Reachable:     []jsonIdentity{},
 		Findings:      []jsonFinding{},
 		Notes:         r.Notes,
+	}
+	for _, id := range r.Reachable {
+		out.Reachable = append(out.Reachable, jsonIdentity{Subject: id.Subject.String(), Path: id.Path})
 	}
 	if out.Notes == nil {
 		out.Notes = []string{}

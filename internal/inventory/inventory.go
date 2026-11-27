@@ -34,13 +34,28 @@ type Workload struct {
 	Name      string
 }
 
+// TokenSecret is a legacy ServiceAccount token Secret. Only its name and
+// owner are kept: the token itself is never read or stored.
+type TokenSecret struct {
+	Namespace      string
+	Name           string
+	ServiceAccount string
+}
+
 // Inventory is everything the analysis reads. Maps are keyed by name for
 // cluster-scoped kinds and slices are used for namespaced kinds.
 type Inventory struct {
+	// Live is true when the inventory was read from a cluster, so its lists
+	// are complete and pods show what admission added.
+	Live bool
+
 	Namespaces []corev1.Namespace
 	PVCs       []corev1.PersistentVolumeClaim
 	PVs        map[string]corev1.PersistentVolume
 	Pods       []corev1.Pod
+
+	ServiceAccounts []corev1.ServiceAccount
+	TokenSecrets    []TokenSecret
 
 	StatefulSets []appsv1.StatefulSet
 	Workloads    []Workload

@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -20,6 +22,7 @@ const pageSize = 500
 var (
 	snapshotsGVR = schema.GroupVersionResource{Group: SnapshotGroup, Version: "v1", Resource: "volumesnapshots"}
 	contentsGVR  = schema.GroupVersionResource{Group: SnapshotGroup, Version: "v1", Resource: "volumesnapshotcontents"}
+	secretsGVR   = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 )
 
 // RESTConfig builds a client config from a kubeconfig path and context name.
@@ -50,11 +53,16 @@ func LoadLive(ctx context.Context, cfg *rest.Config) (*Inventory, []string, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	return loadFromClients(ctx, cs, dyn)
+	md, err := metadata.NewForConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return loadFromClients(ctx, cs, dyn, md)
 }
 
-func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (inv *Inventory, notes []string, err error) {
+func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface, md metadata.Interface) (inv *Inventory, notes []string, err error) {
 	inv = New()
+	inv.Live = true
 
 	steps := []struct {
 		what string
@@ -90,6 +98,14 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 			l, err := cs.CoreV1().Pods("").List(ctx, o)
 			if err == nil {
 				inv.Pods = append(inv.Pods, l.Items...)
+				return l.Continue, nil
+			}
+			return "", err
+		}},
+		{"serviceaccounts", func(o metav1.ListOptions) (string, error) {
+			l, err := cs.CoreV1().ServiceAccounts("").List(ctx, o)
+			if err == nil {
+				inv.ServiceAccounts = append(inv.ServiceAccounts, l.Items...)
 				return l.Continue, nil
 			}
 			return "", err
@@ -201,6 +217,32 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 	for _, s := range steps {
 		if err := paginate(s.fn); err != nil {
 			return nil, nil, listError(s.what, err)
+		}
+	}
+
+	// Legacy token Secrets are read through the metadata API, so the scanner
+	// never receives a token. The type is filtered on the server.
+	if md != nil {
+		err := paginate(func(o metav1.ListOptions) (string, error) {
+			o.FieldSelector = "type=" + string(corev1.SecretTypeServiceAccountToken)
+			l, err := md.Resource(secretsGVR).Namespace("").List(ctx, o)
+			if err != nil {
+				return "", err
+			}
+			for _, item := range l.Items {
+				inv.TokenSecrets = append(inv.TokenSecrets, TokenSecret{
+					Namespace:      item.Namespace,
+					Name:           item.Name,
+					ServiceAccount: item.Annotations[corev1.ServiceAccountNameKey],
+				})
+			}
+			return l.Continue, nil
+		})
+		switch {
+		case apierrors.IsForbidden(err):
+			notes = append(notes, "the scanner may not list secrets, so legacy ServiceAccount token Secrets were not checked")
+		case err != nil:
+			return nil, nil, listError("secrets", err)
 		}
 	}
 

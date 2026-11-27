@@ -157,6 +157,18 @@ func (inv *Inventory) Add(u *unstructured.Unstructured) error {
 		inv.PVs[pv.Name] = pv
 	case schema.GroupKind{Kind: "Pod"}:
 		return appendTyped(u, &inv.Pods)
+	case schema.GroupKind{Kind: "ServiceAccount"}:
+		return appendTyped(u, &inv.ServiceAccounts)
+	case schema.GroupKind{Kind: "Secret"}:
+		// Only the metadata of token Secrets is kept; data is never read.
+		typ, _, _ := unstructured.NestedString(u.Object, "type")
+		if typ == string(corev1.SecretTypeServiceAccountToken) {
+			inv.TokenSecrets = append(inv.TokenSecrets, TokenSecret{
+				Namespace:      u.GetNamespace(),
+				Name:           u.GetName(),
+				ServiceAccount: u.GetAnnotations()[corev1.ServiceAccountNameKey],
+			})
+		}
 	case schema.GroupKind{Group: appsv1.GroupName, Kind: "StatefulSet"}:
 		inv.addWorkload(gk, u.GetNamespace(), u.GetName())
 		return appendTyped(u, &inv.StatefulSets)

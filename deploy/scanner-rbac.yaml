@@ -8,7 +8,14 @@ metadata:
   name: can-i-lose-data-reader
 rules:
 - apiGroups: [""]
-  resources: [namespaces, persistentvolumeclaims, persistentvolumes, pods, replicationcontrollers]
+  resources: [namespaces, persistentvolumeclaims, persistentvolumes, pods, replicationcontrollers, serviceaccounts]
+  verbs: [list]
+# Used only through the metadata API with a type filter, to find legacy
+# ServiceAccount token Secrets. Optional: without it the tool skips that
+# check and says so. Note that RBAC cannot limit list to metadata, so this
+# rule would also allow reading Secret values with other clients.
+- apiGroups: [""]
+  resources: [secrets]
   verbs: [list]
 - apiGroups: [apps]
   resources: [statefulsets, deployments, replicasets, daemonsets]

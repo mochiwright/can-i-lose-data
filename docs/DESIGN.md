@@ -71,6 +71,44 @@ Limits: only the RBAC authorizer is modelled. Webhook authorizers, admission
 policies that block deletes, and finalizers added by other controllers are not.
 The report states this.
 
+## Identities the credential can become
+
+A credential is often more powerful than its own bindings: it may be able to
+act as other identities. Before checking any claim, the tool finds every
+identity reachable from the analysed one, then runs every check below for all
+of them. The proof path shows the chain of hops.
+
+| Hop | Needs | Becomes |
+|---|---|---|
+| New pod | `create` pods or a pod controller in a namespace, or `patch`/`update` an existing one there (not a Job: its template is immutable) | any ServiceAccount in that namespace (a pod may name any of them, and `default` always exists) |
+| Existing pod | `create`/`get` on `pods/exec` or `pods/attach`, `patch`/`update` on `pods/ephemeralcontainers`, or `patch`/`update` on the pod (new image) | the pod's ServiceAccount, if the pod has its token |
+| Token request | `create serviceaccounts/token` for that account | that ServiceAccount |
+| Token Secret | `get`/`list`/`watch` on an existing `kubernetes.io/service-account-token` Secret, or `create` secrets plus `list`/`watch` to read back one made by hand (the token controller still fills them in) | the ServiceAccount it names |
+| Impersonation | `impersonate` on `serviceaccounts`, `users` or `groups` | that identity. A group also needs a user, which may be a ServiceAccount; `system:masters` is a superuser |
+| `bind` | `create` RoleBindings or ClusterRoleBindings (or `patch`/`update` an existing one) and `bind` on a role | itself, with that role added |
+| `escalate` | `escalate` and `update`/`patch` on a role bound to any identity it can become | that role widened to everything (an aggregation rule can be removed first) |
+
+**Which ServiceAccounts.** Hops consider every ServiceAccount that exists and
+every one that a binding names. Impersonation works even if the account does
+not exist. Pods and token requests need it to exist, or the credential must
+be able to create it first. A live cluster's list is complete; with
+manifests, an account that a binding names is assumed to exist.
+
+**Which pods have a token.** In a live cluster, a pod has its token if it has
+a projected `serviceAccountToken` volume (admission adds one). Manifests are
+not admitted yet, so the pod's `automountServiceAccountToken`, then the
+ServiceAccount's, decide (default: yes).
+
+**Users and groups to try.** Names in binding subjects and in the
+`resourceNames` of impersonate rules, plus `system:masters`.
+
+The search is breadth-first within each round, so chains are short. Bind
+and escalate changes apply from the next round. The search stops early once
+an identity can do everything (nothing more can be gained), and gives up after
+5000 identities or 10 rounds, saying so in the notes. Legacy token
+Secrets are read through the metadata API with a server-side type filter, so
+the tool never receives a token.
+
 ## How data can be destroyed
 
 For each PVC the tool looks for these **vectors**:
@@ -168,6 +206,26 @@ findings at or above it, `2` usage or input errors.
 - Ephemeral containers on a pod that mounts the claim → wipe vector
 - Unbound PVC (no PV yet) → reported, no crash
 - No permissions at all → every claim SAFE
+
+### Identity hops (each with a control case that must stay SAFE)
+- Create pods / a CronJob in a namespace → act as a powerful account there; account in another namespace → SAFE
+- Implicit `default` ServiceAccount, even when not listed
+- Token request for the account; for a different account → SAFE
+- Impersonate the account; impersonate a user who can delete; a different user → SAFE
+- Impersonate `system:masters` together with a user; groups without any user → SAFE
+- Read or list a legacy token Secret; no such Secret → SAFE
+- Exec into a pod running as the account; pod with `automountServiceAccountToken: false` → SAFE
+- `create rolebindings` + `bind` → reaches; without `bind` → SAFE; in another namespace → SAFE; cluster-wide bind
+- `escalate` + `update` on its own role → reaches; `escalate` alone → SAFE
+- Two-hop chain; snapshots destroyed by a hopped identity; loops terminate
+- Direct full access is shown as is, not as a hypothetical binding
+- Impersonated ServiceAccount used as the user for `system:masters`
+- User named only in an impersonate rule's `resourceNames`
+- `escalate` on a role bound to an identity it can become; on an aggregated role
+- ServiceAccount named in a binding but not present (impersonation; live: needs `create serviceaccounts`)
+- Ephemeral container or image change on a pod with a token; hand-made token Secret (control: create without read → SAFE)
+- Patching a Job → SAFE (immutable template); patching a CronJob → reaches
+- ServiceAccount `automountServiceAccountToken: false` in manifests; live pods with and without a projected token volume
 
 ### Inputs and output
 - Multi-document YAML, `List` kinds, JSON, unknown kinds ignored
