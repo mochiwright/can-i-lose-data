@@ -1,0 +1,41 @@
+# The coding agent was meant to manage app deployments, but it was given a
+# broad "ops" role in prod.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: coding-agent, namespace: prod}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: ops}
+rules:
+- apiGroups: ["", apps]
+  resources: [pods, services, configmaps, deployments, persistentvolumeclaims]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [snapshot.storage.k8s.io]
+  resources: [volumesnapshots]
+  verbs: [get, list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: coding-agent-ops, namespace: prod}
+subjects: [{kind: ServiceAccount, name: coding-agent, namespace: prod}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ops}
+---
+# What it should have had: read access only.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: readonly-agent, namespace: prod}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: viewer}
+rules:
+- apiGroups: ["", apps, snapshot.storage.k8s.io]
+  resources: ["*"]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: readonly-agent-view, namespace: prod}
+subjects: [{kind: ServiceAccount, name: readonly-agent, namespace: prod}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: viewer}

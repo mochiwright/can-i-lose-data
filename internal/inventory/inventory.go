@@ -1,0 +1,63 @@
+// Package inventory holds the cluster objects the analysis needs, loaded from
+// a live cluster or from manifest files.
+package inventory
+
+import (
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+)
+
+// Snapshot is the part of a snapshot.storage.k8s.io VolumeSnapshot that
+// matters here. The external-snapshotter types are not in client-go, so
+// snapshots are read as unstructured objects and copied into this struct.
+type Snapshot struct {
+	Namespace   string
+	Name        string
+	SourcePVC   string // spec.source.persistentVolumeClaimName
+	ContentName string // status.boundVolumeSnapshotContentName
+	ReadyToUse  bool
+}
+
+// SnapshotContent is the part of a VolumeSnapshotContent that matters here.
+type SnapshotContent struct {
+	Name           string
+	DeletionPolicy string // "Delete" or "Retain"
+}
+
+// Workload names an object that creates pods from a template the subject
+// could change (a Deployment, Job, StatefulSet, ...).
+type Workload struct {
+	Group     string
+	Resource  string // plural API resource, e.g. "deployments"
+	Namespace string
+	Name      string
+}
+
+// Inventory is everything the analysis reads. Maps are keyed by name for
+// cluster-scoped kinds and slices are used for namespaced kinds.
+type Inventory struct {
+	Namespaces []corev1.Namespace
+	PVCs       []corev1.PersistentVolumeClaim
+	PVs        map[string]corev1.PersistentVolume
+	Pods       []corev1.Pod
+
+	StatefulSets []appsv1.StatefulSet
+	Workloads    []Workload
+
+	Snapshots []Snapshot
+	Contents  map[string]SnapshotContent
+
+	Roles               []rbacv1.Role
+	ClusterRoles        []rbacv1.ClusterRole
+	RoleBindings        []rbacv1.RoleBinding
+	ClusterRoleBindings []rbacv1.ClusterRoleBinding
+}
+
+// New returns an empty inventory with its maps ready.
+func New() *Inventory {
+	return &Inventory{
+		PVs:      map[string]corev1.PersistentVolume{},
+		Contents: map[string]SnapshotContent{},
+	}
+}

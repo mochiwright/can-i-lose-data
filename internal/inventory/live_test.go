@@ -1,0 +1,98 @@
+package inventory
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+)
+
+func snapshotObjects() []runtime.Object {
+	snap := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshot",
+		"metadata": map[string]any{"name": "s1", "namespace": "shop"},
+		"spec":     map[string]any{"source": map[string]any{"persistentVolumeClaimName": "data"}},
+		"status":   map[string]any{"boundVolumeSnapshotContentName": "c1", "readyToUse": true},
+	}}
+	content := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshotContent",
+		"metadata": map[string]any{"name": "c1"},
+		"spec":     map[string]any{"deletionPolicy": "Retain"},
+	}}
+	return []runtime.Object{snap, content}
+}
+
+func fakeDynamic(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
+	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		snapshotsGVR: "VolumeSnapshotList",
+		contentsGVR:  "VolumeSnapshotContentList",
+	}, objs...)
+}
+
+func TestLoadFromClients(t *testing.T) {
+	cs := fake.NewSimpleClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "shop"}},
+		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "data", Namespace: "shop"}, Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "pv1"}},
+		&corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "pv1"}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "shop"}},
+		&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "shop"}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "cr"}},
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "rb", Namespace: "shop"}},
+		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "crb"}},
+	)
+	inv, notes, err := loadFromClients(context.Background(), cs, fakeDynamic(snapshotObjects()...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 0 {
+		t.Fatalf("unexpected notes %v", notes)
+	}
+	if len(inv.Namespaces) != 1 || len(inv.PVCs) != 1 || len(inv.PVs) != 1 || len(inv.Pods) != 1 ||
+		len(inv.Roles) != 1 || len(inv.ClusterRoles) != 1 || len(inv.RoleBindings) != 1 || len(inv.ClusterRoleBindings) != 1 {
+		t.Fatalf("unexpected counts: %+v", inv)
+	}
+	if len(inv.Snapshots) != 1 || inv.Snapshots[0].ContentName != "c1" || inv.Contents["c1"].DeletionPolicy != "Retain" {
+		t.Fatalf("snapshots: %+v %+v", inv.Snapshots, inv.Contents)
+	}
+}
+
+func TestLoadFromClientsWithoutSnapshotAPI(t *testing.T) {
+	dyn := fakeDynamic()
+	dyn.PrependReactor("list", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(schema.GroupResource{Group: SnapshotGroup, Resource: "volumesnapshots"}, "")
+	})
+	_, notes, err := loadFromClients(context.Background(), fake.NewSimpleClientset(), dyn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "not installed") {
+		t.Fatalf("notes: %v", notes)
+	}
+}
+
+func TestLoadFromClientsForbidden(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "", nil)
+	})
+	_, _, err := loadFromClients(context.Background(), cs, fakeDynamic())
+	if err == nil || !strings.Contains(err.Error(), "needs list access to pods") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRESTConfig(t *testing.T) {
+	if _, err := RESTConfig("does-not-exist", ""); err == nil {
+		t.Fatal("missing kubeconfig must fail")
+	}
+}

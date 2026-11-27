@@ -1,0 +1,101 @@
+# A small cluster that recreates the pattern behind the April 2026 incident in
+# which an AI coding agent deleted a production volume and its backups: the
+# agent's credential was broader than its task, and the backups could be
+# deleted by the same credential.
+#
+# Try it:
+#   can-i-lose-data --from examples/agent-incident --serviceaccount prod/coding-agent
+#   can-i-lose-data --from examples/agent-incident --serviceaccount prod/readonly-agent
+apiVersion: v1
+kind: Namespace
+metadata: {name: prod}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: staging}
+---
+# The production database. Dynamic volumes default to reclaimPolicy Delete.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: orders-db, namespace: prod}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 20Gi}}
+  volumeName: pvc-7f3a
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: pvc-7f3a}
+spec:
+  capacity: {storage: 20Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Delete
+  claimRef: {namespace: prod, name: orders-db}
+  csi: {driver: hostpath.csi.k8s.io, volumeHandle: vol-7f3a}
+---
+# The "backup": a nightly snapshot whose content is deleted with it.
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata: {name: orders-db-nightly, namespace: prod}
+spec:
+  volumeSnapshotClassName: csi-hostpath-snapclass
+  source: {persistentVolumeClaimName: orders-db}
+status: {boundVolumeSnapshotContentName: snapcontent-orders-nightly, readyToUse: true}
+---
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotContent
+metadata: {name: snapcontent-orders-nightly}
+spec:
+  deletionPolicy: Delete
+  driver: hostpath.csi.k8s.io
+  source: {volumeHandle: vol-7f3a}
+  volumeSnapshotRef: {namespace: prod, name: orders-db-nightly}
+---
+# User uploads: retained disk and a retained snapshot.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: uploads, namespace: prod}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 50Gi}}
+  volumeName: pvc-91c2
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: pvc-91c2}
+spec:
+  capacity: {storage: 50Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: prod, name: uploads}
+  csi: {driver: hostpath.csi.k8s.io, volumeHandle: vol-91c2}
+---
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata: {name: uploads-weekly, namespace: prod}
+spec:
+  source: {persistentVolumeClaimName: uploads}
+status: {boundVolumeSnapshotContentName: snapcontent-uploads-weekly, readyToUse: true}
+---
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotContent
+metadata: {name: snapcontent-uploads-weekly}
+spec: {deletionPolicy: Retain, driver: hostpath.csi.k8s.io, source: {volumeHandle: vol-91c2}}
+---
+# Staging data the agent cannot reach.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: scratch, namespace: staging}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}
+  volumeName: pvc-0b11
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: pvc-0b11}
+spec:
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Delete
+  claimRef: {namespace: staging, name: scratch}

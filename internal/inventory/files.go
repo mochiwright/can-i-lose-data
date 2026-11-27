@@ -1,0 +1,248 @@
+package inventory
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+)
+
+// SnapshotGroup is the API group of the CSI snapshot kinds.
+const SnapshotGroup = "snapshot.storage.k8s.io"
+
+const maxManifestBytes = 64 << 20
+
+// LoadFiles reads every .yaml, .yml and .json file in paths (files or
+// directories, walked recursively) into one inventory. Kinds the analysis
+// does not use are skipped.
+func LoadFiles(paths []string) (*Inventory, error) {
+	files, err := collectFiles(paths)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, errors.New("no .yaml, .yml or .json files found")
+	}
+	inv := New()
+	for _, f := range files {
+		data, err := readCapped(f)
+		if err != nil {
+			return nil, err
+		}
+		if err := inv.AddManifests(data); err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+	}
+	return inv, nil
+}
+
+func collectFiles(paths []string) ([]string, error) {
+	var out []string
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			out = append(out, p)
+			continue
+		}
+		err = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".yaml", ".yml", ".json":
+				out = append(out, path)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func readCapped(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxManifestBytes {
+		return nil, fmt.Errorf("%s: file is larger than %d MiB", path, maxManifestBytes>>20)
+	}
+	return data, nil
+}
+
+// AddManifests decodes a stream of YAML or JSON documents and adds every
+// supported object, including the items of List kinds.
+func (inv *Inventory) AddManifests(data []byte) error {
+	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
+	for doc := 1; ; doc++ {
+		var raw map[string]any
+		if err := dec.Decode(&raw); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return fmt.Errorf("document %d: %w", doc, err)
+		}
+		if len(raw) == 0 {
+			continue // empty document between "---" separators
+		}
+		if err := inv.addObject(&unstructured.Unstructured{Object: raw}); err != nil {
+			return fmt.Errorf("document %d: %w", doc, err)
+		}
+	}
+}
+
+func (inv *Inventory) addObject(u *unstructured.Unstructured) error {
+	if u.IsList() {
+		return u.EachListItem(func(o runtime.Object) error {
+			item, ok := o.(*unstructured.Unstructured)
+			if !ok {
+				return fmt.Errorf("unexpected list item type %T", o)
+			}
+			return inv.addObject(item)
+		})
+	}
+	gvk := u.GroupVersionKind()
+	if gvk.Kind == "" {
+		return errors.New("object has no kind")
+	}
+	if u.GetName() == "" {
+		return fmt.Errorf("%s has no metadata.name", gvk.Kind)
+	}
+	if isNamespaced(gvk.GroupKind()) && u.GetNamespace() == "" {
+		u.SetNamespace(corev1.NamespaceDefault) // same default kubectl applies
+	}
+	return inv.Add(u)
+}
+
+// Add adds one unstructured object. Unsupported kinds are ignored.
+func (inv *Inventory) Add(u *unstructured.Unstructured) error {
+	gk := u.GroupVersionKind().GroupKind()
+	switch gk {
+	case schema.GroupKind{Kind: "Namespace"}:
+		return appendTyped(u, &inv.Namespaces)
+	case schema.GroupKind{Kind: "PersistentVolumeClaim"}:
+		return appendTyped(u, &inv.PVCs)
+	case schema.GroupKind{Kind: "PersistentVolume"}:
+		var pv corev1.PersistentVolume
+		if err := fromUnstructured(u, &pv); err != nil {
+			return err
+		}
+		inv.PVs[pv.Name] = pv
+	case schema.GroupKind{Kind: "Pod"}:
+		return appendTyped(u, &inv.Pods)
+	case schema.GroupKind{Group: appsv1.GroupName, Kind: "StatefulSet"}:
+		inv.addWorkload(gk, u.GetNamespace(), u.GetName())
+		return appendTyped(u, &inv.StatefulSets)
+	case schema.GroupKind{Kind: "ReplicationController"},
+		schema.GroupKind{Group: appsv1.GroupName, Kind: "Deployment"},
+		schema.GroupKind{Group: appsv1.GroupName, Kind: "ReplicaSet"},
+		schema.GroupKind{Group: appsv1.GroupName, Kind: "DaemonSet"},
+		schema.GroupKind{Group: "batch", Kind: "Job"},
+		schema.GroupKind{Group: "batch", Kind: "CronJob"}:
+		inv.addWorkload(gk, u.GetNamespace(), u.GetName())
+	case schema.GroupKind{Group: rbacv1.GroupName, Kind: "Role"}:
+		return appendTyped(u, &inv.Roles)
+	case schema.GroupKind{Group: rbacv1.GroupName, Kind: "ClusterRole"}:
+		return appendTyped(u, &inv.ClusterRoles)
+	case schema.GroupKind{Group: rbacv1.GroupName, Kind: "RoleBinding"}:
+		return appendTyped(u, &inv.RoleBindings)
+	case schema.GroupKind{Group: rbacv1.GroupName, Kind: "ClusterRoleBinding"}:
+		return appendTyped(u, &inv.ClusterRoleBindings)
+	case schema.GroupKind{Group: SnapshotGroup, Kind: "VolumeSnapshot"}:
+		inv.Snapshots = append(inv.Snapshots, SnapshotFromUnstructured(u))
+	case schema.GroupKind{Group: SnapshotGroup, Kind: "VolumeSnapshotContent"}:
+		c := ContentFromUnstructured(u)
+		inv.Contents[c.Name] = c
+	}
+	return nil
+}
+
+// WorkloadResources maps pod-creating kinds to their API resource.
+var WorkloadResources = map[schema.GroupKind]string{
+	{Kind: "ReplicationController"}:                "replicationcontrollers",
+	{Group: appsv1.GroupName, Kind: "Deployment"}:  "deployments",
+	{Group: appsv1.GroupName, Kind: "ReplicaSet"}:  "replicasets",
+	{Group: appsv1.GroupName, Kind: "StatefulSet"}: "statefulsets",
+	{Group: appsv1.GroupName, Kind: "DaemonSet"}:   "daemonsets",
+	{Group: "batch", Kind: "Job"}:                  "jobs",
+	{Group: "batch", Kind: "CronJob"}:              "cronjobs",
+}
+
+func (inv *Inventory) addWorkload(gk schema.GroupKind, namespace, name string) {
+	inv.Workloads = append(inv.Workloads, Workload{Group: gk.Group, Resource: WorkloadResources[gk], Namespace: namespace, Name: name})
+}
+
+// SnapshotFromUnstructured copies the fields the analysis uses.
+func SnapshotFromUnstructured(u *unstructured.Unstructured) Snapshot {
+	src, _, _ := unstructured.NestedString(u.Object, "spec", "source", "persistentVolumeClaimName")
+	content, _, _ := unstructured.NestedString(u.Object, "status", "boundVolumeSnapshotContentName")
+	ready, _, _ := unstructured.NestedBool(u.Object, "status", "readyToUse")
+	return Snapshot{
+		Namespace:   u.GetNamespace(),
+		Name:        u.GetName(),
+		SourcePVC:   src,
+		ContentName: content,
+		ReadyToUse:  ready,
+	}
+}
+
+// ContentFromUnstructured copies the fields the analysis uses.
+func ContentFromUnstructured(u *unstructured.Unstructured) SnapshotContent {
+	policy, _, _ := unstructured.NestedString(u.Object, "spec", "deletionPolicy")
+	return SnapshotContent{Name: u.GetName(), DeletionPolicy: policy}
+}
+
+func appendTyped[T any](u *unstructured.Unstructured, dst *[]T) error {
+	var obj T
+	if err := fromUnstructured(u, &obj); err != nil {
+		return err
+	}
+	*dst = append(*dst, obj)
+	return nil
+}
+
+func fromUnstructured(u *unstructured.Unstructured, into any) error {
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, into); err != nil {
+		return fmt.Errorf("%s %s: %w", u.GetKind(), u.GetName(), err)
+	}
+	return nil
+}
+
+func isNamespaced(gk schema.GroupKind) bool {
+	switch gk {
+	case schema.GroupKind{Kind: "Namespace"},
+		schema.GroupKind{Kind: "PersistentVolume"},
+		schema.GroupKind{Group: rbacv1.GroupName, Kind: "ClusterRole"},
+		schema.GroupKind{Group: rbacv1.GroupName, Kind: "ClusterRoleBinding"},
+		schema.GroupKind{Group: SnapshotGroup, Kind: "VolumeSnapshotContent"}:
+		return false
+	}
+	return true
+}

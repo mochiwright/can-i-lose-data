@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "subject": "serviceaccount prod/coding-agent",
+  "summary": {
+    "recoverable": 1,
+    "safe": 1,
+    "unrecoverable": 1
+  },
+  "findings": [
+    {
+      "namespace": "prod",
+      "name": "orders-db",
+      "verdict": "unrecoverable",
+      "vectors": [
+        {
+          "kind": "delete-pvc",
+          "destroys": true,
+          "steps": [
+            "serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
+            "PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim"
+          ]
+        },
+        {
+          "kind": "wipe-new-pod",
+          "destroys": true,
+          "steps": [
+            "serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
+            "a new pod can mount the claim and overwrite its data, whatever the reclaim policy"
+          ]
+        }
+      ],
+      "recovery": [
+        "VolumeSnapshot orders-db-nightly: serviceaccount prod/coding-agent can delete volumesnapshots in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and its content snapcontent-orders-nightly has deletionPolicy Delete, so the stored snapshot is deleted too"
+      ]
+    },
+    {
+      "namespace": "prod",
+      "name": "uploads",
+      "verdict": "recoverable",
+      "vectors": [
+        {
+          "kind": "delete-pvc",
+          "destroys": false,
+          "steps": [
+            "serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
+            "PV pvc-91c2 has reclaimPolicy Retain, so the disk is kept when the claim is deleted"
+          ]
+        },
+        {
+          "kind": "wipe-new-pod",
+          "destroys": true,
+          "steps": [
+            "serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
+            "a new pod can mount the claim and overwrite its data, whatever the reclaim policy"
+          ]
+        }
+      ],
+      "recovery": [
+        "VolumeSnapshot uploads-weekly is ready and its content snapcontent-uploads-weekly has deletionPolicy Retain"
+      ]
+    },
+    {
+      "namespace": "staging",
+      "name": "scratch",
+      "verdict": "safe",
+      "vectors": [],
+      "recovery": []
+    }
+  ],
+  "notes": [
+    "Only the RBAC authorizer is modelled. Admission policies, webhooks or finalizers that block deletes are not.",
+    "Only built-in pod controllers are checked. Operators or custom resources that create pods from a spec the subject can edit are not.",
+    "Snapshots are trusted as backups. If your CSI driver stores snapshots on the same disk as the volume, they are not real backups."
+  ]
+}

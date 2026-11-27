@@ -1,0 +1,154 @@
+# can-i-lose-data
+
+**Can this Kubernetes credential destroy data that you cannot get back?**
+
+`can-i-lose-data` takes a ServiceAccount, for example the one an AI agent, a
+CI job or an operator uses, and shows every PersistentVolumeClaim it can make
+**unrecoverable**, with a proof path that explains exactly how.
+
+RBAC scanners tell you *who can delete what*. That is not the same question.
+Deleting a claim whose volume uses `reclaimPolicy: Retain` loses nothing. A
+snapshot saves you, unless the same credential can delete the snapshot too.
+This tool joins RBAC with the real state of your volumes and snapshots and
+answers the question that matters.
+
+## Why
+
+In April 2026 an AI coding agent deleted a company's production volume, and
+its backups with it, in about nine seconds. The agent's token was broader than
+its task, and the backups could be destroyed by the same credential. The same
+pattern exists in many clusters today: agents and bots run with roles like
+`edit`, volumes use the default `Delete` reclaim policy, and snapshots live in
+the same namespace with `deletionPolicy: Delete`.
+
+## Example
+
+The [`examples/agent-incident`](examples/agent-incident) folder recreates that
+pattern. A "coding agent" was given a broad `ops` role in `prod`:
+
+```console
+$ can-i-lose-data --from examples/agent-incident --serviceaccount prod/coding-agent
+can-i-lose-data: serviceaccount prod/coding-agent
+
+UNRECOVERABLE  prod/orders-db
+  * serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
+    -> PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim
+  * serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
+    -> a new pod can mount the claim and overwrite its data, whatever the reclaim policy
+  no backup: VolumeSnapshot orders-db-nightly: serviceaccount prod/coding-agent can delete volumesnapshots in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and its content snapcontent-orders-nightly has deletionPolicy Delete, so the stored snapshot is deleted too
+
+RECOVERABLE    prod/uploads
+  * serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
+    -> PV pvc-91c2 has reclaimPolicy Retain, so the disk is kept when the claim is deleted
+  * serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
+    -> a new pod can mount the claim and overwrite its data, whatever the reclaim policy
+  protected: VolumeSnapshot uploads-weekly is ready and its content snapcontent-uploads-weekly has deletionPolicy Retain
+
+Summary: 1 unrecoverable, 1 recoverable, 1 safe (of 3 claims)
+```
+
+The same cluster with a read-only agent:
+
+```console
+$ can-i-lose-data --from examples/agent-incident --serviceaccount prod/readonly-agent
+Summary: 0 unrecoverable, 0 recoverable, 3 safe (of 3 claims)
+```
+
+## Install
+
+```sh
+go install github.com/mokshitha-y/can-i-lose-data/cmd/can-i-lose-data@latest
+```
+
+Requires Go 1.26 or newer.
+
+## Usage
+
+```sh
+# Against a live cluster (uses $KUBECONFIG or ~/.kube/config)
+can-i-lose-data --serviceaccount prod/coding-agent
+
+# A specific kubeconfig and context
+can-i-lose-data --serviceaccount prod/coding-agent --kubeconfig ./kubeconfig --context staging
+
+# Offline, from manifests (for CI and code review)
+can-i-lose-data --serviceaccount prod/coding-agent --from ./manifests
+
+# JSON for tooling, only some namespaces, and stricter CI
+can-i-lose-data --serviceaccount prod/coding-agent --output json --namespace prod --fail-on recoverable
+```
+
+| Flag | Meaning |
+|---|---|
+| `--serviceaccount ns/name` | The credential to analyse (required) |
+| `--from path` | Read manifests from a file or directory instead of a cluster (repeatable) |
+| `--kubeconfig`, `--context` | Which cluster to read |
+| `--namespace ns` | Only analyse claims in this namespace (repeatable) |
+| `--output text\|json` | Output format (JSON has a `schemaVersion`) |
+| `--fail-on unrecoverable\|recoverable\|never` | When to exit with code 1 (default `unrecoverable`) |
+
+Exit codes: `0` no findings at or above `--fail-on`, `1` findings, `2` usage
+or input error.
+
+The tool is **read-only**: it only lists objects and never acts as the
+credential it analyses. The identity that runs it needs the permissions in
+[`deploy/scanner-rbac.yaml`](deploy/scanner-rbac.yaml).
+
+## What it checks
+
+For every bound PersistentVolumeClaim:
+
+| Way to lose data | Needs | Destroys data when |
+|---|---|---|
+| Delete the claim | `delete` PVCs in its namespace | reclaimPolicy is `Delete` or `Recycle`, or the credential can patch the PV to `Delete` |
+| Delete the namespace | `delete` that namespace (a RoleBinding in it is enough) | same |
+| Delete an owner | `delete` an object in the claim's `ownerReferences` | same |
+| Delete or scale down the StatefulSet | `delete`, or `patch`/`update` (incl. `statefulsets/scale`), with `whenDeleted`/`whenScaled: Delete` | same |
+| Overwrite via a new pod | `create` pods or a pod controller, or `patch`/`update` an existing Deployment, Job, CronJob, ... | always |
+| Overwrite via an existing pod | `pods/exec`, `pods/attach`, `pods/ephemeralcontainers`, or patching the pod's image, on a pod that mounts it | always |
+
+A VolumeSnapshot counts as a real backup only if it is ready and the
+credential cannot destroy its stored data: through deleting the snapshot, its
+namespace or its content (when the content's `deletionPolicy` is `Delete`), or
+by first patching a `Retain` content to `Delete`.
+
+RBAC is evaluated offline, following the API server's rules: RoleBinding
+scope, wildcards, `resourceNames`, subresources, group subjects such as
+`system:serviceaccounts:<ns>`, and ClusterRole aggregation. The end-to-end
+test compares every answer with a real API server's SubjectAccessReview.
+
+The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
+
+## Limits
+
+- Only the RBAC authorizer is modelled. Admission policies or webhooks that
+  block deletes are not.
+- The tool cannot see where your CSI driver stores snapshots. If they live on
+  the same disk as the volume, they are not real backups.
+- Only built-in pod controllers are checked. Operators that create pods from
+  a spec the credential can edit are not.
+- With `--from`, include the workload manifests: patching an existing
+  Deployment is only reported when it is in the input.
+- Velero backups, object storage and KubeVirt disks are not analysed yet.
+
+## Roadmap
+
+- Privilege-escalation paths (`bind`, `escalate`, `impersonate`, reading
+  ServiceAccount tokens)
+- Velero backups and backup storage locations
+- SARIF output and a GitHub Action
+- A generated least-privilege Role for the analysed credential
+- Inputs from AI-agent configs (for example kagent Agents and MCP servers)
+
+## Development
+
+```sh
+make test   # unit and golden tests
+make race   # with the race detector
+make fuzz   # fuzz the manifest parser and the analysis
+make e2e    # against a throwaway kind cluster with its own kubeconfig
+```
+
+## License
+
+[Apache 2.0](LICENSE)

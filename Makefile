@@ -1,0 +1,37 @@
+E2E_CLUSTER    ?= can-i-lose-data-e2e
+E2E_KUBECONFIG := $(CURDIR)/.e2e/kubeconfig
+VERSION        ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
+.PHONY: build test race fuzz lint e2e e2e-up e2e-down clean
+
+build:
+	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/can-i-lose-data ./cmd/can-i-lose-data
+
+test:
+	go test ./...
+
+race:
+	go test -race -count=1 ./...
+
+fuzz:
+	go test ./internal/inventory -run '^$$' -fuzz FuzzAddManifests -fuzztime 60s
+	go test ./internal/analyze -run '^$$' -fuzz FuzzRun -fuzztime 60s -fuzzminimizetime 1x
+
+lint:
+	golangci-lint run
+
+# e2e uses a throwaway kind cluster with its own kubeconfig file, so it never
+# reads or changes ~/.kube/config.
+e2e: e2e-up
+	KUBECONFIG=$(E2E_KUBECONFIG) go test -tags e2e -count=1 -v ./test/e2e; \
+	status=$$?; $(MAKE) e2e-down; exit $$status
+
+e2e-up:
+	@mkdir -p .e2e
+	kind create cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG) --wait 120s
+
+e2e-down:
+	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
+
+clean:
+	rm -rf bin .e2e

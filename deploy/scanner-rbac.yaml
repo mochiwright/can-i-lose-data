@@ -1,0 +1,24 @@
+# Read-only access for the identity that RUNS can-i-lose-data against a live
+# cluster. It lists objects; it never creates, changes or deletes anything.
+# Bind it to the user or ServiceAccount that runs the scan, not to the
+# ServiceAccount being analysed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: can-i-lose-data-reader
+rules:
+- apiGroups: [""]
+  resources: [namespaces, persistentvolumeclaims, persistentvolumes, pods, replicationcontrollers]
+  verbs: [list]
+- apiGroups: [apps]
+  resources: [statefulsets, deployments, replicasets, daemonsets]
+  verbs: [list]
+- apiGroups: [batch]
+  resources: [jobs, cronjobs]
+  verbs: [list]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [roles, clusterroles, rolebindings, clusterrolebindings]
+  verbs: [list]
+- apiGroups: [snapshot.storage.k8s.io]
+  resources: [volumesnapshots, volumesnapshotcontents]
+  verbs: [list]
