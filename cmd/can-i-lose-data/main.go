@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -56,6 +57,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		timeout     = fs.Duration("timeout", 60*time.Second, "time limit for reading a live cluster")
 		showVersion = fs.Bool("version", false, "print the version and exit")
 		noBuiltins  = fs.Bool("no-builtin-roles", false, "with --from, do not add Kubernetes' built-in roles (cluster-admin, admin, edit, view)")
+		k8sVersion  = fs.String("kubernetes-version", "", "the cluster's Kubernetes version, e.g. 1.35 (read from the cluster when live); before 1.35 \"get\" on pods/exec also allows exec")
 	)
 	fs.Var(&from, "from", "read manifests from this file or directory instead of a cluster (repeatable)")
 	fs.Var(&namespaces, "namespace", "only analyse claims in this namespace (repeatable)")
@@ -148,7 +150,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	res, err := analyze.Run(inv, rbac.ForServiceAccount(ns, name), analyze.Options{Namespaces: namespaces})
+	version := *k8sVersion
+	if version == "" {
+		version = inv.ServerVersion
+	}
+	execNeedsCreate, known, verr := atLeast(version, 1, 35)
+	if verr != nil {
+		return usageError(stderr, "--kubernetes-version: %v", verr)
+	}
+	if !known {
+		notes = append(notes, "The Kubernetes version is unknown, so \"get\" on pods/exec and pods/attach is counted as allowing exec, as it does before 1.35. Set --kubernetes-version to be exact.")
+	}
+
+	res, err := analyze.Run(inv, rbac.ForServiceAccount(ns, name), analyze.Options{Namespaces: namespaces, ExecNeedsCreate: execNeedsCreate})
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return exitUsage
@@ -168,6 +182,25 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitFindings
 	}
 	return exitOK
+}
+
+// atLeast reports whether version ("1.35", "v1.35.2") is at least
+// major.minor. known is false for an empty version.
+func atLeast(version string, major, minor int) (ok, known bool, err error) {
+	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if v == "" {
+		return false, false, nil
+	}
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 2 {
+		return false, false, fmt.Errorf("want MAJOR.MINOR, got %q", version)
+	}
+	ma, err1 := strconv.Atoi(parts[0])
+	mi, err2 := strconv.Atoi(strings.TrimRight(parts[1], "+"))
+	if err1 != nil || err2 != nil {
+		return false, false, fmt.Errorf("want MAJOR.MINOR, got %q", version)
+	}
+	return ma > major || (ma == major && mi >= minor), true, nil
 }
 
 func listSome(items []string) string {

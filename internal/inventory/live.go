@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -63,6 +64,9 @@ func LoadLive(ctx context.Context, cfg *rest.Config) (*Inventory, []string, erro
 func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface, md metadata.Interface) (inv *Inventory, notes []string, err error) {
 	inv = New()
 	inv.Live = true
+	if v, err := cs.Discovery().ServerVersion(); err == nil && v != nil {
+		inv.ServerVersion = strings.TrimSuffix(v.Major, "+") + "." + strings.TrimSuffix(v.Minor, "+")
+	}
 
 	steps := []struct {
 		what string
@@ -116,6 +120,7 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 				inv.StatefulSets = append(inv.StatefulSets, l.Items...)
 				for _, x := range l.Items {
 					inv.Workloads = append(inv.Workloads, Workload{"apps", "statefulsets", x.Namespace, x.Name})
+					inv.RecordOwners("apps", "StatefulSet", x.Namespace, x.Name, x.OwnerReferences)
 				}
 				return l.Continue, nil
 			}
@@ -126,6 +131,7 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 			if err == nil {
 				for _, x := range l.Items {
 					inv.Workloads = append(inv.Workloads, Workload{"apps", "deployments", x.Namespace, x.Name})
+					inv.RecordOwners("apps", "Deployment", x.Namespace, x.Name, x.OwnerReferences)
 				}
 				return l.Continue, nil
 			}
@@ -136,6 +142,7 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 			if err == nil {
 				for _, x := range l.Items {
 					inv.Workloads = append(inv.Workloads, Workload{"apps", "replicasets", x.Namespace, x.Name})
+					inv.RecordOwners("apps", "ReplicaSet", x.Namespace, x.Name, x.OwnerReferences)
 				}
 				return l.Continue, nil
 			}
@@ -146,6 +153,7 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 			if err == nil {
 				for _, x := range l.Items {
 					inv.Workloads = append(inv.Workloads, Workload{"apps", "daemonsets", x.Namespace, x.Name})
+					inv.RecordOwners("apps", "DaemonSet", x.Namespace, x.Name, x.OwnerReferences)
 				}
 				return l.Continue, nil
 			}
@@ -156,6 +164,7 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 			if err == nil {
 				for _, x := range l.Items {
 					inv.Workloads = append(inv.Workloads, Workload{"batch", "jobs", x.Namespace, x.Name})
+					inv.RecordOwners("batch", "Job", x.Namespace, x.Name, x.OwnerReferences)
 				}
 				return l.Continue, nil
 			}
@@ -166,6 +175,7 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 			if err == nil {
 				for _, x := range l.Items {
 					inv.Workloads = append(inv.Workloads, Workload{"batch", "cronjobs", x.Namespace, x.Name})
+					inv.RecordOwners("batch", "CronJob", x.Namespace, x.Name, x.OwnerReferences)
 				}
 				return l.Continue, nil
 			}
@@ -176,6 +186,17 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 			if err == nil {
 				for _, x := range l.Items {
 					inv.Workloads = append(inv.Workloads, Workload{"", "replicationcontrollers", x.Namespace, x.Name})
+					inv.RecordOwners("", "ReplicationController", x.Namespace, x.Name, x.OwnerReferences)
+				}
+				return l.Continue, nil
+			}
+			return "", err
+		}},
+		{"mutatingwebhookconfigurations", func(o metav1.ListOptions) (string, error) {
+			l, err := cs.AdmissionregistrationV1().MutatingWebhookConfigurations().List(ctx, o)
+			if err == nil {
+				for _, w := range l.Items {
+					inv.MutatingWebhooks = append(inv.MutatingWebhooks, w.Name)
 				}
 				return l.Continue, nil
 			}
@@ -243,6 +264,35 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 			notes = append(notes, "the scanner may not list secrets, so legacy ServiceAccount token Secrets were not checked")
 		case err != nil:
 			return nil, nil, listError("secrets", err)
+		}
+	}
+
+	// Velero is optional; when its API is missing there is nothing to read.
+	for _, d := range []struct {
+		gvr schema.GroupVersionResource
+		add func(*unstructured.Unstructured)
+	}{
+		{schema.GroupVersionResource{Group: VeleroGroup, Version: "v1", Resource: "backups"},
+			func(u *unstructured.Unstructured) {
+				inv.VeleroBackups = append(inv.VeleroBackups, VeleroBackupFromUnstructured(u))
+			}},
+		{schema.GroupVersionResource{Group: VeleroGroup, Version: "v1", Resource: "backupstoragelocations"},
+			func(u *unstructured.Unstructured) {
+				inv.VeleroLocations = append(inv.VeleroLocations, VeleroLocationFromUnstructured(u))
+			}},
+	} {
+		err := paginate(func(o metav1.ListOptions) (string, error) {
+			l, err := dyn.Resource(d.gvr).List(ctx, o)
+			if err != nil {
+				return "", err
+			}
+			for i := range l.Items {
+				d.add(&l.Items[i])
+			}
+			return l.GetContinue(), nil
+		})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return nil, nil, listError(d.gvr.Resource, err)
 		}
 	}
 

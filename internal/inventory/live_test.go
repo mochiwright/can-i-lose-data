@@ -37,6 +37,8 @@ func fakeDynamic(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		snapshotsGVR: "VolumeSnapshotList",
 		contentsGVR:  "VolumeSnapshotContentList",
+		{Group: VeleroGroup, Version: "v1", Resource: "backups"}:                "BackupList",
+		{Group: VeleroGroup, Version: "v1", Resource: "backupstoragelocations"}: "BackupStorageLocationList",
 	}, objs...)
 }
 

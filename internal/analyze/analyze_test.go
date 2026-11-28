@@ -187,7 +187,7 @@ func TestVerdicts(t *testing.T) {
 		{"ephemeral containers on mounting pod", []string{claim("Retain"), podMountingData, grant("rb", ephemeral)}, Unrecoverable, []string{"wipe-ephemeral-container"}},
 		{"cluster admin", []string{claim("Delete"), podMountingData, snapshot("s1", "Delete", true),
 			grant("crb", `{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}`)}, Unrecoverable,
-			[]string{"delete-pvc", "delete-namespace", "release-pv", "wipe-new-pod", "wipe-exec"}},
+			[]string{"delete-pvc", "delete-namespace", "forge-owner", "release-pv", "wipe-new-pod", "wipe-exec"}},
 		{"unset reclaim policy defaults to Retain", []string{claim(""), grant("rb", delPVC)}, Recoverable, []string{"delete-pvc"}},
 	}
 	for _, tt := range tests {

@@ -51,15 +51,20 @@ type closure struct {
 	saObjects    map[string]corev1.ServiceAccount
 	workloadsBy  map[string][]inventory.Workload
 
+	// execVerbs are the verbs on pods/exec and pods/attach that allow running
+	// commands: "create", and also "get" before Kubernetes 1.35.
+	execVerbs []string
+
 	// allPowerful is set once some identity can do everything; nothing
 	// more can be gained after that.
 	allPowerful bool
 	truncated   bool
 }
 
-func buildClosure(inv *inventory.Inventory, root rbac.Subject) (*closure, error) {
+func buildClosure(inv *inventory.Inventory, root rbac.Subject, execVerbs []string) (*closure, error) {
 	c := &closure{
 		inv:          inv,
+		execVerbs:    execVerbs,
 		seen:         map[string]bool{},
 		roles:        cloneRoles(inv.Roles),
 		crs:          cloneClusterRoles(inv.ClusterRoles),
@@ -212,6 +217,7 @@ func (c *closure) hops(id Identity) bool {
 		return false // nothing to gain
 	}
 	changed := c.impersonateHops(id)
+	changed = c.csrHops(id) || changed
 	changed = c.bindHops(id, "") || changed
 	changed = c.escalateHops(id) || changed
 	who := id.Subject.String()
@@ -257,13 +263,30 @@ func (c *closure) hops(id Identity) bool {
 	}
 
 	// Code run inside an existing pod has that pod's token.
+	mutation := c.podMutation(id)
+	host, _ := c.hostAccess(id)
 	for _, pod := range c.inv.Pods {
 		if !c.mountsToken(pod) {
 			continue
 		}
 		sa := podSA(pod)
-		if how := c.podCodeExecution(id, pod); how != "" {
-			step := fmt.Sprintf("%s %s, which runs as serviceaccount %s/%s and has its token", who, how, pod.Namespace, sa)
+		how := c.podCodeExecution(id, pod)
+		if how == "" && pod.Spec.NodeName != "" {
+			if verb, g := c.allowed(id, rbac.Request{Resource: "nodes", Subresource: "proxy", Name: pod.Spec.NodeName}, "get", "create"); g != nil {
+				how = fmt.Sprintf("can %s nodes/proxy on node %s (%s) and run commands in pod %s/%s through the kubelet", verb, pod.Spec.NodeName, g[0], pod.Namespace, pod.Name)
+			}
+		}
+		step := ""
+		switch {
+		case how != "":
+			step = fmt.Sprintf("%s %s, which runs as serviceaccount %s/%s and has its token", who, how, pod.Namespace, sa)
+		case host != "" && pod.Spec.NodeName != "":
+			// A pod's token is a file on its node, readable from the host.
+			step = fmt.Sprintf("%s; on node %s it can read the token of pod %s/%s, which runs as serviceaccount %s/%s", host, pod.Spec.NodeName, pod.Namespace, pod.Name, pod.Namespace, sa)
+		case mutation != "":
+			step = fmt.Sprintf("%s, including the next pod like %s/%s, which runs as serviceaccount %s/%s", mutation, pod.Namespace, pod.Name, pod.Namespace, sa)
+		}
+		if step != "" {
 			changed = c.add(next(id, step, rbac.ForServiceAccount(pod.Namespace, sa))) || changed
 		}
 	}
@@ -312,7 +335,7 @@ func (c *closure) podCodeExecution(id Identity, pod corev1.Pod) string {
 	req := rbac.Request{Resource: "pods", Namespace: pod.Namespace, Name: pod.Name}
 	for _, sub := range []string{"exec", "attach"} {
 		req.Subresource = sub
-		if verb, g := c.allowed(id, req, "create", "get"); g != nil {
+		if verb, g := c.allowed(id, req, c.execVerbs...); g != nil {
 			return fmt.Sprintf("can %s pods/%s on pod %s/%s (%s)", verb, sub, pod.Namespace, pod.Name, g[0])
 		}
 	}
@@ -387,6 +410,63 @@ func (c *closure) saExists(ns, name string) bool {
 		return true
 	}
 	return !c.inv.Live && c.referencedSA[ns][name]
+}
+
+// csrHops: an identity that can create CertificateSigningRequests, approve
+// them and use the kube-apiserver-client signer can mint a client
+// certificate for any user, ServiceAccount user name or group, except
+// system:masters, which the CertificateSubjectRestriction admission plugin
+// rejects for that signer.
+func (c *closure) csrHops(id Identity) bool {
+	const (
+		group  = "certificates.k8s.io"
+		signer = "kubernetes.io/kube-apiserver-client"
+		probe  = "can-i-lose-data-csr"
+	)
+	_, create := c.allowed(id, rbac.Request{Group: group, Resource: "certificatesigningrequests"}, "create")
+	if create == nil {
+		return false
+	}
+	_, approval := c.allowed(id, rbac.Request{Group: group, Resource: "certificatesigningrequests", Subresource: "approval", Name: probe}, modifyVerbs...)
+	if approval == nil {
+		return false
+	}
+	_, sign := c.allowed(id, rbac.Request{Group: group, Resource: "signers", Name: signer}, "approve")
+	if sign == nil {
+		_, sign = c.allowed(id, rbac.Request{Group: group, Resource: "signers", Name: "kubernetes.io/*"}, "approve")
+	}
+	if sign == nil {
+		return false
+	}
+	how := fmt.Sprintf("%s can create and approve certificatesigningrequests (%s; %s) for signer %s (%s), so it can mint a client certificate",
+		id.Subject, create[0], approval[0], signer, sign[0])
+	changed := false
+	users, groups := c.knownUsersAndGroups()
+	for _, u := range users {
+		changed = c.add(next(id, fmt.Sprintf("%s for user %s", how, u), rbac.Subject{User: u, Groups: []string{"system:authenticated"}})) || changed
+	}
+	// One certificate can carry a user name and several groups at once, so
+	// the strongest minted identity combines them.
+	var minted []string
+	for _, g := range groups {
+		if g != rbac.SuperuserGroup {
+			minted = append(minted, g)
+		}
+	}
+	if len(minted) > 0 || len(users) > 0 {
+		user := "a minted user"
+		if len(users) > 0 {
+			user = users[0]
+		}
+		to := rbac.Subject{User: user, Groups: append(minted, "system:authenticated")}
+		changed = c.add(next(id, fmt.Sprintf("%s for user %s with groups %s", how, user, strings.Join(minted, ", ")), to)) || changed
+	}
+	for _, ns := range c.nsList {
+		for _, sa := range c.candidateSAs(ns) {
+			changed = c.add(next(id, fmt.Sprintf("%s for serviceaccount %s/%s (its user name)", how, ns, sa), rbac.ForServiceAccount(ns, sa))) || changed
+		}
+	}
+	return changed
 }
 
 // impersonateHops handles users and groups. Impersonating a group also

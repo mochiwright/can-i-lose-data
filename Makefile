@@ -2,7 +2,7 @@ E2E_CLUSTER    ?= can-i-lose-data-e2e
 E2E_KUBECONFIG := $(CURDIR)/.e2e/kubeconfig
 VERSION        ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test race fuzz lint e2e e2e-up e2e-down clean
+.PHONY: build test race fuzz lint mutation corpus e2e e2e-up e2e-down clean
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/can-i-lose-data ./cmd/can-i-lose-data
@@ -19,6 +19,14 @@ fuzz:
 
 lint:
 	golangci-lint run
+
+# Plants realistic bugs in a copy of the code and checks the tests catch them.
+mutation:
+	python3 hack/mutants.py
+
+# Compares the RBAC evaluator with other tools' test data (see test/corpus).
+corpus:
+	CORPUS_DIR=$(CORPUS_DIR) go test -tags corpus -count=1 -v ./test/corpus
 
 # e2e uses a throwaway kind cluster with its own kubeconfig file, so it never
 # reads or changes ~/.kube/config.

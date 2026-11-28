@@ -206,3 +206,31 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:o
 		t.Fatalf("json:\n%s", js)
 	}
 }
+
+func TestKubernetesVersion(t *testing.T) {
+	for _, tt := range []struct {
+		in        string
+		ok, known bool
+		err       bool
+	}{
+		{"", false, false, false}, {"1.35", true, true, false}, {"v1.36.2", true, true, false},
+		{"1.34", false, true, false}, {"2.0", true, true, false}, {"1.35+", true, true, false},
+		{"abc", false, false, true}, {"1", false, false, true},
+	} {
+		ok, known, err := atLeast(tt.in, 1, 35)
+		if ok != tt.ok || known != tt.known || (err != nil) != tt.err {
+			t.Errorf("%q: got %v %v %v", tt.in, ok, known, err)
+		}
+	}
+	_, out, _ := runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent")
+	if !strings.Contains(out, "Kubernetes version is unknown") {
+		t.Fatalf("missing version note:\n%s", out)
+	}
+	_, out, _ = runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent", "--kubernetes-version", "1.35")
+	if strings.Contains(out, "Kubernetes version is unknown") {
+		t.Fatal("note shown although the version was given")
+	}
+	if code, _, _ := runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent", "--kubernetes-version", "x.y"); code != exitUsage {
+		t.Fatalf("bad version: exit %d", code)
+	}
+}

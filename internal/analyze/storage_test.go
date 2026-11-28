@@ -181,3 +181,63 @@ func TestGroupSnapshotMembers(t *testing.T) {
 		t.Fatalf("group delete: got %+v", f)
 	}
 }
+
+func TestOwnerChainsAndForgedOwners(t *testing.T) {
+	// claim <- StatefulSet db <- PostgresCluster main (an operator resource).
+	chain := `
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+  namespace: shop
+  ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: db, uid: u1}]
+spec: {volumeName: pv-data}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: pv-data}
+spec: {persistentVolumeReclaimPolicy: Delete}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: shop
+  ownerReferences: [{apiVersion: db.example.com/v1, kind: PostgresCluster, name: main, uid: u2}]
+---
+apiVersion: db.example.com/v1
+kind: PostgresCluster
+metadata: {name: main, namespace: shop}
+`
+	delCR := `{apiGroups: [db.example.com], resources: [postgresclusters], verbs: [delete]}`
+	f := only(t, run(t, chain, grant("rb", delCR)))
+	if f.Verdict != Unrecoverable || !slices.Equal(kinds(f), []string{"delete-owner"}) {
+		t.Fatalf("got %+v", f)
+	}
+	if !strings.Contains(f.Vectors[0].Steps[0], "PostgresCluster main owns the claim through StatefulSet db") {
+		t.Fatalf("step: %q", f.Vectors[0].Steps[0])
+	}
+
+	// A cycle in owner references must not loop forever.
+	cyclic := strings.Replace(chain, "kind: PostgresCluster\nmetadata: {name: main, namespace: shop}",
+		"kind: PostgresCluster\nmetadata: {name: main, namespace: shop, ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: db, uid: u1}]}", 1)
+	if f := only(t, run(t, cyclic, grant("rb", delCR))); f.Verdict != Unrecoverable {
+		t.Fatalf("cyclic: got %+v", f)
+	}
+
+	// patch on the claim is enough: a made-up owner gets it garbage-collected.
+	patchPVC := `{apiGroups: [""], resources: [persistentvolumeclaims], verbs: [patch], resourceNames: [data]}`
+	f = only(t, run(t, claim("Delete"), grant("rb", patchPVC)))
+	if f.Verdict != Unrecoverable || !slices.Equal(kinds(f), []string{"forge-owner"}) {
+		t.Fatalf("forge: got %+v", f)
+	}
+	// ...but with Retain the disk is kept.
+	if f := only(t, run(t, claim("Retain"), grant("rb", patchPVC))); f.Verdict != Recoverable {
+		t.Fatalf("forge with Retain: got %+v", f)
+	}
+	// Status-only access is not enough.
+	status := `{apiGroups: [""], resources: [persistentvolumeclaims/status], verbs: [patch, update]}`
+	if f := only(t, run(t, claim("Delete"), grant("rb", status))); f.Verdict != Safe {
+		t.Fatalf("status only: got %+v", f)
+	}
+}

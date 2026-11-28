@@ -81,10 +81,12 @@ of them. The proof path shows the chain of hops.
 | Hop | Needs | Becomes |
 |---|---|---|
 | New pod | `create` pods or a pod controller in a namespace, or `patch`/`update` an existing one there (not a Job: its template is immutable) | any ServiceAccount in that namespace (a pod may name any of them, and `default` always exists) |
-| Existing pod | `create`/`get` on `pods/exec` or `pods/attach`, `patch`/`update` on `pods/ephemeralcontainers`, or `patch`/`update` on the pod (new image) | the pod's ServiceAccount, if the pod has its token |
+| Existing pod | `create` (and before Kubernetes 1.35, `get`) on `pods/exec` or `pods/attach`, `patch`/`update` on `pods/ephemeralcontainers`, or `patch`/`update` on the pod (new image) | the pod's ServiceAccount, if the pod has its token |
 | Token request | `create serviceaccounts/token` for that account | that ServiceAccount |
 | Token Secret | `get`/`list`/`watch` on an existing `kubernetes.io/service-account-token` Secret, or `create` secrets plus `list`/`watch` to read back one made by hand (the token controller still fills them in) | the ServiceAccount it names |
 | Impersonation | `impersonate` on `serviceaccounts`, `users` or `groups` | that identity. A group also needs a user, which may be a ServiceAccount; `system:masters` is a superuser |
+| Client certificate | `create` and approve (`update` `certificatesigningrequests/approval`) CSRs, and `approve` on signer `kubernetes.io/kube-apiserver-client` | any user, ServiceAccount user name or group, except `system:masters` (blocked by CertificateSubjectRestriction); one certificate can combine a user with every group |
+| Node, kubelet or webhook | host access (as above: a pod's token is a file on its node), `nodes/proxy` on a pod's node, or a mutating webhook or policy | the ServiceAccount of a pod with a token |
 | `bind` | `create` RoleBindings or ClusterRoleBindings (or `patch`/`update` an existing one) and `bind` on a role | itself, with that role added |
 | `escalate` | `escalate` and `update`/`patch` on a role bound to any identity it can become | that role widened to everything (an aggregation rule can be removed first) |
 
@@ -118,10 +120,14 @@ For each PVC the tool looks for these **vectors**:
 | Delete the claim | `delete` PVC in its namespace | the PV's reclaimPolicy is `Delete` or `Recycle`, or the credential can patch the PV to `Delete` |
 | Delete the namespace | `delete` that namespace | same as above |
 | Release the PV | `patch`/`update` on the PV | always: setting `reclaimPolicy: Delete` and pointing `claimRef` at another claim UID makes the PV controller treat the claim as gone and delete the disk |
-| Delete an owner | `delete` on an object in the claim's `ownerReferences` (the garbage collector then deletes the claim) | same as above |
+| Delete an owner | `delete` on any object in the claim's owner chain (operator resource -> StatefulSet -> claim); the garbage collector cascades | same as above |
+| Forge an owner | `patch`/`update` on the claim: an ownerReference to an object that does not exist makes the garbage collector delete it | same as above |
 | Delete the StatefulSet | `delete` statefulsets, and the StatefulSet has `persistentVolumeClaimRetentionPolicy.whenDeleted: Delete` | same as above |
 | Scale the StatefulSet down | `patch`/`update` on `statefulsets` or `statefulsets/scale`, and `whenScaled: Delete` | same as above |
 | Wipe in place: new pod | `create` pods, or `create` a pod controller (Deployment, ReplicaSet, StatefulSet, DaemonSet, Job, CronJob, ReplicationController) in the namespace, or `patch`/`update` an existing one (checked by name) | always: a pod in the namespace can mount the claim and overwrite it, whatever the reclaim policy |
+| Node: host filesystem | `create` pods or a pod controller (or change an existing one) in a namespace whose Pod Security level allows hostPath (none, or `privileged`; or the credential can relabel the namespace), or `create` a hostPath PersistentVolume, which Pod Security does not check | the claim is mounted by a running pod on a node, or is a node-local volume: a pod on that node can overwrite it from the host, in any namespace |
+| Node: kubelet API | `get`/`create` on `nodes/proxy` for the node | the claim is mounted there: commands run in the mounting pod through the kubelet, with no API audit log |
+| Mutating webhook or policy | `create` mutatingwebhookconfigurations, `patch`/`update` an existing one (to point it at another server), or `create` a mutatingadmissionpolicy and its binding | the claim is mounted by a pod: the next pod in its place can get an added container |
 | Wipe in place: existing pod | `create` or `get` on `pods/exec` or `pods/attach`, `patch`/`update` on `pods/ephemeralcontainers`, or `patch`/`update` on the pod itself (its image can be replaced), for a pod that mounts the claim | always |
 
 `get` on `pods/exec` and `pods/attach` counts because clusters without the
@@ -206,6 +212,49 @@ missing grants nothing, and the notes list it. A missing `system:*` role is
 listed separately: it may be a built-in of another version or distribution,
 so results may miss paths.
 
+## Kubernetes version
+
+From Kubernetes 1.35 the `AuthorizePodWebsocketUpgradeCreatePermission` gate
+is on by default, so exec and attach need `create`; before that `get` was
+enough. The version comes from `--kubernetes-version`, or from the cluster
+when live. When it is unknown, `get` is counted, which is the cautious choice,
+and the notes say so.
+
+## Velero backups
+
+A completed Velero Backup counts as a backup of a claim's volume when:
+
+- its namespace is included (no list, `*`, a name or a shell-style pattern)
+  and not excluded;
+- claims and volumes are not in `excludedResources`, and `includedResources`
+  (if set) includes them;
+- the claim's labels match `labelSelector` or one of `orLabelSelectors`
+  (if set);
+- volume data was taken (`snapshotVolumes` not false, or
+  `defaultVolumesToFsBackup`).
+
+Per-volume opt-outs, and whether a volume snapshotter is configured, are not
+modelled.
+
+| Way to lose it | Needs | Result |
+|---|---|---|
+| DeleteBackupRequest | `create` deletebackuprequests in Velero's namespace | destroyed, unless the location is `ReadOnly` |
+| Expire it | `patch`/`update` the Backup (it has no status subresource, so `status.expiration` can be set) | destroyed, unless `ReadOnly` |
+| Make the location writable | `patch`/`update` the BackupStorageLocation | lifts `ReadOnly` for the two rows above |
+| Storage credentials | `get`/`list`/`watch` on the location's credentials Secret (`spec.credential`, else `cloud-credentials` from `velero install` or `velero` from the Helm chart) | destroyed directly in the bucket, unless it has object lock |
+| Delete the Backup object | `delete` backups | nothing: Velero syncs it back from storage |
+
+## Kept volumes whose claim link was cleared
+
+An admin may clear `claimRef` on a kept volume to reuse it. Such a PV is
+`Available` but still holds data. Available Retain PVs that a provisioner
+created (`pv.kubernetes.io/provisioned-by`) are reported: patching the PV
+(policy Delete plus a claimRef to a missing claim) destroys it, and so does
+creating a claim that names it plus a pod to overwrite it. Static Available
+volumes may be empty and are not reported. A PV pre-bound to a claim that does
+not exist yet (`claimRef` without a uid) goes to whoever creates that claim.
+Patching an Available PV only destroys it if the fake claimRef has a uid.
+
 ## Verdicts
 
 | Verdict | Meaning |
@@ -284,6 +333,24 @@ findings at or above it, `2` usage or input errors.
 - Group snapshot member: member delete blocked → RECOVERABLE; group delete → UNRECOVERABLE
 - Binding to a built-in `system:controller:*` role reaches a released PV; unknown `system:*` role gets its own note; JSON `kind: volume`
 - Released Retain PV: patch → UNRECOVERABLE, delete object → RECOVERABLE, snapshot of it → RECOVERABLE, no access → SAFE; Bound/Available/Delete-policy PVs not reported; namespace filter uses the old claim's namespace
+
+### Batch 2: owners, CSRs, nodes, Velero
+- Owner chain operator resource -> StatefulSet -> claim; owner cycles terminate
+- Forged owner with `patch` on the claim; Retain keeps the disk; status-only access → SAFE
+- CSR: user, signer by domain wildcard, ServiceAccount user name; no signer / no approval → SAFE; `system:masters` never minted
+- `get pods/exec`: counts before 1.35, not from 1.35
+- hostPath from another namespace (no level, `privileged`); `baseline`/`restricted` → SAFE; relabel the namespace → reaches; claim not mounted → SAFE; local volume; hostPath PV bypasses Pod Security
+- `nodes/proxy` on the node; on another node → SAFE; mutating webhook; both also steal pod tokens
+- Review round: a Deployment counts for host access; host access steals node pod tokens; patching an existing webhook or a mutating admission policy (with binding; without → SAFE); Velero resource and label selection, namespace patterns, Helm credentials; pre-bound Available PV; CSR certificate combining user and groups
+- Velero: completed backup protects; DeleteBackupRequest, expiry patch, credentials destroy; delete Backup object → kept; ReadOnly protects; relabel location; namespace include/exclude/wildcard; no volume data; failed backup
+- Available Retain PV from a provisioner: new claim + pod, or PV patch → UNRECOVERABLE; static Available PV → not reported
+
+### Properties (1000 random RBAC setups each)
+- Adding a permission never makes any verdict safer
+- Renaming roles and bindings, or shuffling the input, never changes a verdict
+- No permissions → everything SAFE; repeated runs give identical results
+- The generator must produce at least 20 of each verdict, so the test cannot pass vacuously
+- The rule vocabulary covers CSRs, webhooks, Velero, StatefulSets and `resourceNames`, and the cluster has a StatefulSet, a released volume, a Velero backup and a webhook, so the properties reach the newer rules
 
 ### Inputs and output
 - Multi-document YAML, `List` kinds, JSON, unknown kinds ignored

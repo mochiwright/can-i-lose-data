@@ -87,6 +87,7 @@ can-i-lose-data --serviceaccount prod/coding-agent --output json --namespace pro
 | `--output text\|json` | Output format (JSON has a `schemaVersion`) |
 | `--fail-on unrecoverable\|recoverable\|never` | When to exit with code 1 (default `unrecoverable`) |
 | `--no-builtin-roles` | With `--from`, do not add Kubernetes' built-in roles |
+| `--kubernetes-version` | The cluster's version (read from the cluster when live); before 1.35, `get` on `pods/exec` allows exec |
 
 Exit codes: `0` no findings at or above `--fail-on`, `1` findings, `2` usage
 or input error.
@@ -107,6 +108,8 @@ For every bound PersistentVolumeClaim:
 | Delete an owner | `delete` an object in the claim's `ownerReferences` | same |
 | Delete or scale down the StatefulSet | `delete`, or `patch`/`update` (incl. `statefulsets/scale`), with `whenDeleted`/`whenScaled: Delete` | same |
 | Overwrite via a new pod | `create` pods or a pod controller, or `patch`/`update` an existing Deployment, Job, CronJob, ... | always |
+| Forge or delete an owner | `patch` the claim (a made-up owner), or delete any object in its owner chain | same |
+| Through the node | a hostPath/privileged pod where Pod Security allows it, a hostPath PV, `nodes/proxy`, or a mutating webhook | always, for claims mounted on a node or node-local |
 | Overwrite via an existing pod | `pods/exec`, `pods/attach`, `pods/ephemeralcontainers`, or patching the pod's image, on a pod that mounts it | always |
 
 The credential is not checked alone. The tool first finds every identity it
@@ -127,6 +130,10 @@ snapshot of a recreated claim with the same name is never mistaken for a
 backup. A snapshot counts only if it is ready and the credential cannot
 destroy the stored data (by deleting the VolumeSnapshot, its namespace, or a
 marked content, or by first switching a `Retain` content to `Delete`).
+
+Velero backups count as backups of the namespaces they cover, unless the
+credential can delete them (DeleteBackupRequest, an expiry patch, or the
+storage credentials) and the location is not `ReadOnly`.
 
 Released PVs that `reclaimPolicy: Retain` kept after their claim was deleted
 are checked too: they are often the only copy of the data.
@@ -152,24 +159,29 @@ The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
   a spec the credential can edit are not.
 - With `--from`, include the workload manifests: patching an existing
   Deployment is only reported when it is in the input.
-- Velero backups, object storage and KubeVirt disks are not analysed yet.
+- Namespaces without a Pod Security level are assumed to allow hostPath
+  pods. A cluster-wide admission policy that blocks them is not seen.
+- Object storage, KubeVirt disks and per-volume Velero opt-outs are not
+  analysed yet.
 
 ## Roadmap
 
 - Node-level paths (hostPath, `nodes/proxy`) and CSR-based identities
-- Velero backups and backup storage locations
 - SARIF output and a GitHub Action
 - A generated least-privilege Role for the analysed credential
 - Inputs from AI-agent configs (for example kagent Agents and MCP servers)
 
-## Development
+## How it is tested
 
-```sh
-make test   # unit and golden tests
-make race   # with the race detector
-make fuzz   # fuzz the manifest parser and the analysis
-make e2e    # against a throwaway kind cluster with its own kubeconfig
-```
+| Kind | What it checks | Command |
+|---|---|---|
+| Unit and golden tests | Every rule in [docs/DESIGN.md](docs/DESIGN.md), each with a control case that must stay SAFE; stable text and JSON output | `make test` |
+| Property tests | 1000 random RBAC setups per property: adding a permission never makes a verdict safer; renaming or reordering inputs never changes one; no permissions means SAFE. A guard fails the test if the random cases do not produce every verdict | `make test` |
+| Race detector | No data races | `make race` |
+| Fuzzing | Random manifests never crash the parser or the analysis | `make fuzz` |
+| Mutation testing | Realistic bugs are planted one at a time in a copy of the code; the tests must catch every one | `make mutation` |
+| Differential testing | The RBAC evaluator gives the same answers as Kubescape's own rule tests (37 of 38 cases; one documented difference in what "admin-like" means) | `make corpus CORPUS_DIR=...` |
+| End to end | Every RBAC answer is compared with a real API server's SubjectAccessReview, in a throwaway kind cluster | `make e2e` (also in CI) |
 
 ## License
 

@@ -6,12 +6,15 @@ package analyze
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -107,11 +110,20 @@ func (r Result) Worst() Verdict {
 type Options struct {
 	// Namespaces limits which claims are analysed. Empty means all.
 	Namespaces []string
+	// ExecNeedsCreate is true on Kubernetes 1.35 and later, where exec and
+	// attach over websockets need "create"; before that "get" was enough.
+	// Leave it false when the version is unknown, which is the cautious
+	// choice.
+	ExecNeedsCreate bool
 }
 
 // Run analyses every claim in inv for subj.
 func Run(inv *inventory.Inventory, subj rbac.Subject, opts Options) (Result, error) {
-	c, err := buildClosure(inv, subj)
+	execVerbs := []string{"create", "get"}
+	if opts.ExecNeedsCreate {
+		execVerbs = []string{"create"}
+	}
+	c, err := buildClosure(inv, subj, execVerbs)
 	if err != nil {
 		return Result{}, err
 	}
@@ -150,6 +162,9 @@ func Run(inv *inventory.Inventory, subj rbac.Subject, opts Options) (Result, err
 		}
 		return fi.Name < fj.Name
 	})
+	if a.hostAccessUnlabeled {
+		res.Notes = append(res.Notes, "Namespaces without a Pod Security level were assumed to allow hostPath pods. If an AdmissionConfiguration sets a stricter cluster-wide default, some node paths may not exist.")
+	}
 	if c.truncated {
 		res.Notes = append(res.Notes, fmt.Sprintf("The search for identities the subject can act as stopped early (more than %d identities or %d rounds); results may miss some paths.", maxIdentities, maxPasses))
 	}
@@ -164,6 +179,13 @@ func Run(inv *inventory.Inventory, subj rbac.Subject, opts Options) (Result, err
 type analyzer struct {
 	inv *inventory.Inventory
 	c   *closure
+
+	// hostAccess is computed once: it does not depend on the claim.
+	hostAccessDone      bool
+	hostAccessOK        bool
+	hostAccessUnlabeled bool
+	hostAccessID        Identity
+	hostAccessHow       string
 }
 
 var deleteVerbs = []string{"delete", "deletecollection"}
@@ -223,30 +245,39 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 		deletions = append(deletions, deletion{"delete-namespace", steps(id,
 			fmt.Sprintf("%s can delete namespace %s (%s), which deletes every claim in it", id.Subject, pvc.Namespace, g[0]))})
 	}
-	// The garbage collector deletes a claim when any of its owners is deleted.
+	// The garbage collector deletes a claim when any owner is deleted, and
+	// that cascades down owner chains (operator resource -> StatefulSet ->
+	// claim). The chain is followed through every object in the input.
 	ownedBy := map[string]bool{}
-	for _, ref := range pvc.OwnerReferences {
-		gv, err := schema.ParseGroupVersion(ref.APIVersion)
-		if err != nil {
-			continue
-		}
-		ownedBy[gv.Group+"/"+ref.Kind+"/"+ref.Name] = true
-		resource, guessed := resourceFor(gv.Group, ref.Kind)
-		id, verb, g, ok := a.can(rbac.Request{Group: gv.Group, Resource: resource, Namespace: pvc.Namespace, Name: ref.Name}, "delete")
+	for _, o := range a.ownerChain(pvc.Namespace, pvc.OwnerReferences) {
+		ownedBy[o.group+"/"+o.kind+"/"+o.name] = true
+		resource, guessed := resourceFor(o.group, o.kind)
+		id, verb, g, ok := a.can(rbac.Request{Group: o.group, Resource: resource, Namespace: pvc.Namespace, Name: o.name}, "delete")
 		if !ok {
 			continue
 		}
 		kind := "delete-owner"
-		if gv.Group == "apps" && ref.Kind == "StatefulSet" {
+		if o.group == "apps" && o.kind == "StatefulSet" && len(o.via) == 0 {
 			kind = "delete-statefulset"
 		}
 		note := ""
 		if guessed {
 			note = " (resource name guessed from the kind)"
 		}
+		owns := fmt.Sprintf("%s %s owns the claim", o.kind, o.name)
+		if len(o.via) > 0 {
+			owns = fmt.Sprintf("%s %s owns the claim through %s", o.kind, o.name, strings.Join(o.via, " -> "))
+		}
 		deletions = append(deletions, deletion{kind, steps(id,
-			fmt.Sprintf("%s can %s %s in %s (%s)%s, and %s %s owns the claim, so deleting it garbage-collects the claim",
-				id.Subject, verb, resource, pvc.Namespace, g[0], note, ref.Kind, ref.Name))})
+			fmt.Sprintf("%s can %s %s in %s (%s)%s, and %s, so deleting it garbage-collects the claim",
+				id.Subject, verb, resource, pvc.Namespace, g[0], note, owns))})
+	}
+	// Adding an ownerReference to an object that does not exist makes the
+	// garbage collector delete the claim as an orphan.
+	if id, verb, g, ok := a.can(rbac.Request{Resource: "persistentvolumeclaims", Namespace: pvc.Namespace, Name: pvc.Name}, modifyVerbs...); ok {
+		deletions = append(deletions, deletion{"forge-owner", steps(id,
+			fmt.Sprintf("%s can %s persistentvolumeclaims in %s (%s), and an ownerReference to an object that does not exist makes the garbage collector delete the claim",
+				id.Subject, verb, pvc.Namespace, g[0]))})
 	}
 	if sts := a.statefulSetOf(pvc); sts != nil {
 		p := sts.Spec.PersistentVolumeClaimRetentionPolicy
@@ -302,6 +333,7 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 			break
 		}
 	}
+	f.Vectors = append(f.Vectors, a.nodeVectors(pvc, pv, found)...)
 
 	a.decide(&f, rc, a.backupsFor(pvc.Namespace, pvc.Name, pv, found))
 	return f
@@ -372,17 +404,30 @@ func (a *analyzer) decide(f *Finding, rc reclaim, backups []backup) {
 // but that was kept: a released or failed volume with reclaimPolicy Retain.
 // These disks are what an admin restores from after a claim is deleted.
 func retainedData(pv corev1.PersistentVolume) bool {
-	phase := pv.Status.Phase
-	if phase != corev1.VolumeReleased && phase != corev1.VolumeFailed {
+	p := pv.Spec.PersistentVolumeReclaimPolicy
+	if p != corev1.PersistentVolumeReclaimRetain && p != "" {
 		return false
 	}
-	p := pv.Spec.PersistentVolumeReclaimPolicy
-	return p == corev1.PersistentVolumeReclaimRetain || p == ""
+	switch pv.Status.Phase {
+	case corev1.VolumeReleased, corev1.VolumeFailed:
+		return true
+	case corev1.VolumeAvailable:
+		// An admin cleared the claimRef to reuse a kept disk. A volume that a
+		// provisioner created held a claim's data; a static one may be empty.
+		return pv.Annotations[provisionedByAnnotation] != ""
+	}
+	return false
 }
+
+const provisionedByAnnotation = "pv.kubernetes.io/provisioned-by"
 
 // volume analyses a released PV that still holds data.
 func (a *analyzer) volume(pv corev1.PersistentVolume) Finding {
 	f := Finding{Kind: KindVolume, Name: pv.Name, Detail: "released volume kept by reclaimPolicy Retain"}
+	available := pv.Status.Phase == corev1.VolumeAvailable
+	if available {
+		f.Detail = "available volume that a provisioner created for a claim that is gone, kept by reclaimPolicy Retain"
+	}
 	claimName := ""
 	if ref := pv.Spec.ClaimRef; ref != nil {
 		f.Namespace, claimName = ref.Namespace, ref.Name
@@ -391,10 +436,40 @@ func (a *analyzer) volume(pv corev1.PersistentVolume) Finding {
 	// The controller reclaims a released volume as soon as its policy is
 	// Delete, so changing the PV is enough.
 	if id, verb, g, ok := a.can(rbac.Request{Resource: "persistentvolumes", Name: pv.Name}, modifyVerbs...); ok {
+		what := fmt.Sprintf("setting reclaimPolicy Delete on released PV %s makes the PV controller delete the disk at once", pv.Name)
+		if available {
+			what = fmt.Sprintf("setting reclaimPolicy Delete on PV %s and a claimRef (with a uid) to a claim that does not exist makes the PV controller release and delete the disk", pv.Name)
+		}
 		f.Vectors = append(f.Vectors, Vector{Kind: "patch-released-pv", Destroys: true, Steps: steps(id,
-			fmt.Sprintf("%s can %s persistentvolumes (%s)", id.Subject, verb, g[0]),
-			fmt.Sprintf("setting reclaimPolicy Delete on released PV %s makes the PV controller delete the disk at once", pv.Name),
-		)})
+			fmt.Sprintf("%s can %s persistentvolumes (%s)", id.Subject, verb, g[0]), what)})
+	}
+	// An available volume can be bound by any new claim that names it, and
+	// then mounted and overwritten.
+	if available && pv.Spec.ClaimRef != nil && pv.Spec.ClaimRef.UID == "" {
+		// Pre-bound to a claim that does not exist yet: whoever creates a claim
+		// with that namespace and name gets the volume.
+		ns, name := pv.Spec.ClaimRef.Namespace, pv.Spec.ClaimRef.Name
+		if id, _, cg, ok := a.can(rbac.Request{Resource: "persistentvolumeclaims", Namespace: ns, Name: name}, "create"); ok {
+			if v := a.newPodVector(ns); v != nil {
+				f.Vectors = append(f.Vectors, Vector{Kind: "claim-available-pv", Destroys: true, Steps: append(steps(id,
+					fmt.Sprintf("%s can create persistentvolumeclaims in %s (%s); PV %s is pre-bound to claim %s/%s, so creating that claim gets the volume", id.Subject, ns, cg[0], pv.Name, ns, name)),
+					v.Steps...)})
+			}
+		}
+	}
+	if available && pv.Spec.ClaimRef == nil {
+		for _, ns := range a.c.nsList {
+			id, _, cg, ok := a.can(rbac.Request{Resource: "persistentvolumeclaims", Namespace: ns}, "create")
+			if !ok {
+				continue
+			}
+			if v := a.newPodVector(ns); v != nil {
+				f.Vectors = append(f.Vectors, Vector{Kind: "claim-available-pv", Destroys: true, Steps: append(steps(id,
+					fmt.Sprintf("%s can create persistentvolumeclaims in %s (%s); a claim with volumeName %s binds this volume", id.Subject, ns, cg[0], pv.Name)),
+					v.Steps...)})
+				break
+			}
+		}
 	}
 	if id, verb, g, ok := a.can(rbac.Request{Resource: "persistentvolumes", Name: pv.Name}, deleteVerbs...); ok {
 		f.Vectors = append(f.Vectors, Vector{Kind: "delete-pv", Destroys: false, Steps: steps(id,
@@ -477,12 +552,11 @@ func (a *analyzer) newPodVector(ns string) *Vector {
 // pod that already mounts the claim.
 func (a *analyzer) existingPodVector(pod corev1.Pod) *Vector {
 	req := rbac.Request{Resource: "pods", Namespace: pod.Namespace, Name: pod.Name}
-	// Exec and attach over websockets are authorized as "get" on clusters
-	// without the AuthorizePodWebsocketUpgradeCreatePermission gate, so both
-	// verbs count.
+	// Exec and attach over websockets are authorized as "get" before
+	// Kubernetes 1.35 (the AuthorizePodWebsocketUpgradeCreatePermission gate).
 	for _, sub := range []string{"exec", "attach"} {
 		req.Subresource = sub
-		if id, verb, g, ok := a.can(req, "create", "get"); ok {
+		if id, verb, g, ok := a.can(req, a.c.execVerbs...); ok {
 			return &Vector{Kind: "wipe-" + sub, Destroys: true, Steps: steps(id,
 				fmt.Sprintf("%s can %s pods/%s on pod %s (%s), which mounts the claim", id.Subject, verb, sub, pod.Name, g[0]),
 				"commands in that pod can overwrite the data",
@@ -504,6 +578,52 @@ func (a *analyzer) existingPodVector(pod corev1.Pod) *Vector {
 		)}
 	}
 	return nil
+}
+
+// owner is one object in a claim's owner chain. via lists the objects
+// between it and the claim, nearest the claim first.
+type owner struct {
+	group, kind, name string
+	via               []string
+}
+
+// maxOwnerDepth bounds owner chains; real ones are two or three deep.
+const maxOwnerDepth = 6
+
+// ownerChain returns every object whose deletion would cascade to an object
+// with the given ownerReferences, breadth-first. Owners are looked up in the
+// input by group, kind, namespace and name.
+func (a *analyzer) ownerChain(ns string, refs []metav1.OwnerReference) []owner {
+	var out []owner
+	seen := map[string]bool{}
+	type item struct {
+		refs []metav1.OwnerReference
+		via  []string
+	}
+	queue := []item{{refs: refs}}
+	for depth := 0; depth < maxOwnerDepth && len(queue) > 0; depth++ {
+		var nextQueue []item
+		for _, it := range queue {
+			for _, ref := range it.refs {
+				gv, err := schema.ParseGroupVersion(ref.APIVersion)
+				if err != nil {
+					continue
+				}
+				key := gv.Group + "/" + ref.Kind + "/" + ref.Name
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				o := owner{group: gv.Group, kind: ref.Kind, name: ref.Name, via: it.via}
+				out = append(out, o)
+				if parents := a.inv.OwnersOf(gv.Group, ref.Kind, ns, ref.Name); len(parents) > 0 {
+					nextQueue = append(nextQueue, item{refs: parents, via: append(slices.Clone(it.via), ref.Kind+" "+ref.Name)})
+				}
+			}
+		}
+		queue = nextQueue
+	}
+	return out
 }
 
 // resourceFor returns the API resource for a kind. Known kinds are exact;
@@ -559,9 +679,14 @@ const groupSnapshotGroup = "groupsnapshot.storage.k8s.io"
 type backup struct {
 	content *inventory.SnapshotContent // nil when a VolumeSnapshot has none yet
 	snap    *inventory.Snapshot
+	// velero is set instead of the above for a Velero backup.
+	velero *inventory.VeleroBackup
 }
 
 func (b backup) name() string {
+	if b.velero != nil {
+		return fmt.Sprintf("Velero backup %s/%s", b.velero.Namespace, b.velero.Name)
+	}
 	if b.snap != nil {
 		return "VolumeSnapshot " + b.snap.Name
 	}
@@ -628,7 +753,153 @@ func (a *analyzer) backupsFor(ns, claimName string, pv corev1.PersistentVolume, 
 		byName = append(byName, backup{content: &c, snap: s})
 	}
 	sort.Slice(byName, func(i, j int) bool { return byName[i].snap.Name < byName[j].snap.Name })
-	return append(out, byName...)
+	out = append(out, byName...)
+	var claimLabels map[string]string
+	for _, p := range a.inv.PVCs {
+		if p.Namespace == ns && p.Name == claimName {
+			claimLabels = p.Labels
+		}
+	}
+	for i := range a.inv.VeleroBackups {
+		if vb := &a.inv.VeleroBackups[i]; veleroCovers(vb, ns, claimLabels) {
+			out = append(out, backup{velero: vb})
+		}
+	}
+	return out
+}
+
+// nsMatch reports whether a namespace matches a Velero pattern, which may use
+// shell-style wildcards.
+func nsMatch(patterns []string, ns string) bool {
+	for _, p := range patterns {
+		if ok, err := path.Match(p, ns); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hasResource(list []string, names ...string) bool {
+	for _, r := range list {
+		r = strings.ToLower(r)
+		for _, n := range names {
+			if r == n || r == "*" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var claimResourceNames = []string{"persistentvolumeclaims", "persistentvolumeclaim", "pvc", "persistentvolumes", "persistentvolume", "pv"}
+
+// veleroCovers reports whether a completed Velero backup includes the
+// volume of a claim in namespace ns with the given labels. Per-volume
+// opt-outs and whether a volume snapshotter is configured are not modelled.
+func veleroCovers(b *inventory.VeleroBackup, ns string, claimLabels map[string]string) bool {
+	if b.Phase != "Completed" || ns == "" {
+		return false
+	}
+	if nsMatch(b.ExcludedNamespaces, ns) {
+		return false
+	}
+	if len(b.IncludedNamespaces) > 0 && !nsMatch(b.IncludedNamespaces, ns) {
+		return false
+	}
+	// Excluding claims or volumes, or including only other kinds, leaves the
+	// volume out.
+	if hasResource(b.ExcludedResources, claimResourceNames...) {
+		return false
+	}
+	if len(b.IncludedResources) > 0 && !hasResource(b.IncludedResources, claimResourceNames...) {
+		return false
+	}
+	if b.LabelSelector != nil || len(b.OrLabelSelectors) > 0 {
+		matched := false
+		for _, sel := range append(orSelectors(b.LabelSelector), b.OrLabelSelectors...) {
+			s, err := metav1.LabelSelectorAsSelector(&sel)
+			if err == nil && s.Matches(labels.Set(claimLabels)) {
+				matched = true
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	fs := b.DefaultVolumesToFsBackup != nil && *b.DefaultVolumesToFsBackup
+	snapshots := b.SnapshotVolumes == nil || *b.SnapshotVolumes
+	return fs || snapshots
+}
+
+func orSelectors(s *metav1.LabelSelector) []metav1.LabelSelector {
+	if s == nil {
+		return nil
+	}
+	return []metav1.LabelSelector{*s}
+}
+
+// veleroLocation returns the storage location of a backup, or nil.
+func (a *analyzer) veleroLocation(b *inventory.VeleroBackup) *inventory.VeleroLocation {
+	for i := range a.inv.VeleroLocations {
+		l := &a.inv.VeleroLocations[i]
+		if l.Namespace != b.Namespace {
+			continue
+		}
+		if b.StorageLocation == l.Name || (b.StorageLocation == "" && l.Default) {
+			return l
+		}
+	}
+	return nil
+}
+
+// veleroSurvives decides whether a Velero backup survives every identity.
+// Deleting the Backup object loses nothing: Velero syncs it back from
+// storage. The data goes through a DeleteBackupRequest, an expiration in
+// the past (the Backup has no status subresource, so patch can set it), or
+// directly in the bucket with the storage credentials. A ReadOnly location
+// stops Velero from deleting anything.
+func (a *analyzer) veleroSurvives(b backup) (bool, string) {
+	vb := b.velero
+	loc := a.veleroLocation(vb)
+	locName, mode, cred := "default", "ReadWrite", "cloud-credentials"
+	if loc != nil {
+		locName = loc.Name
+		if loc.AccessMode != "" {
+			mode = loc.AccessMode
+		}
+		if loc.CredentialSecret != "" {
+			cred = loc.CredentialSecret
+		}
+	}
+	// "velero install" names the credentials Secret cloud-credentials; the
+	// Helm chart names it after the release, usually velero.
+	candidates := []string{cred}
+	if loc == nil || loc.CredentialSecret == "" {
+		candidates = append(candidates, "velero")
+	}
+	for _, name := range candidates {
+		if id, verb, g, ok := a.can(rbac.Request{Resource: "secrets", Namespace: vb.Namespace, Name: name}, "get", "list", "watch"); ok {
+			return false, fmt.Sprintf("%s: %s can %s secrets in %s (%s) and read the storage credentials %s, so it can delete the backup in the bucket directly (unless the bucket has object lock)",
+				b.name(), label(id), verb, vb.Namespace, g[0], name)
+		}
+	}
+	var how string
+	if id, _, g, ok := a.can(rbac.Request{Group: inventory.VeleroGroup, Resource: "deletebackuprequests", Namespace: vb.Namespace}, "create"); ok {
+		how = fmt.Sprintf("%s can create deletebackuprequests in %s (%s)", label(id), vb.Namespace, g[0])
+	} else if id, verb, g, ok := a.can(rbac.Request{Group: inventory.VeleroGroup, Resource: "backups", Namespace: vb.Namespace, Name: vb.Name}, modifyVerbs...); ok {
+		how = fmt.Sprintf("%s can %s backups in %s (%s) and set its expiration in the past", label(id), verb, vb.Namespace, g[0])
+	}
+	if how == "" {
+		return true, fmt.Sprintf("%s (location %s) cannot be deleted by %s", b.name(), locName, a.c.ids[0].Subject)
+	}
+	if !strings.EqualFold(mode, "ReadOnly") {
+		return false, fmt.Sprintf("%s: %s, and location %s is %s, so Velero deletes the backup data", b.name(), how, locName, mode)
+	}
+	if id, verb, g, ok := a.can(rbac.Request{Group: inventory.VeleroGroup, Resource: "backupstoragelocations", Namespace: vb.Namespace, Name: locName}, modifyVerbs...); ok {
+		return false, fmt.Sprintf("%s: location %s is ReadOnly, but %s can %s backupstoragelocations (%s) to make it ReadWrite, and %s",
+			b.name(), locName, label(id), verb, g[0], how)
+	}
+	return true, fmt.Sprintf("%s is kept: %s, but location %s is ReadOnly, so Velero will not delete it", b.name(), how, locName)
 }
 
 func sortedContentNames(m map[string]inventory.SnapshotContent) []string {
@@ -643,6 +914,9 @@ func sortedContentNames(m map[string]inventory.SnapshotContent) []string {
 // backupSurvives reports whether the stored data of a backup survives every
 // identity the subject can act as, and why, in one line.
 func (a *analyzer) backupSurvives(b backup) (bool, string) {
+	if b.velero != nil {
+		return a.veleroSurvives(b)
+	}
 	if b.content == nil {
 		if b.snap.ContentName == "" {
 			return false, fmt.Sprintf("%s is not bound to a snapshot content yet", b.name())

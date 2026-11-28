@@ -518,3 +518,101 @@ func TestAllPowerfulStopsTheSearch(t *testing.T) {
 		t.Fatalf("an all-powerful subject should not search further, got %d identities", len(res.Reachable))
 	}
 }
+
+func TestCSRMinting(t *testing.T) {
+	createCSR := `{apiGroups: [certificates.k8s.io], resources: [certificatesigningrequests], verbs: [create]}`
+	approve := `{apiGroups: [certificates.k8s.io], resources: [certificatesigningrequests/approval], verbs: [update]}`
+	signer := `{apiGroups: [certificates.k8s.io], resources: [signers], verbs: [approve], resourceNames: [kubernetes.io/kube-apiserver-client]}`
+	signerWildcard := `{apiGroups: [certificates.k8s.io], resources: [signers], verbs: [approve], resourceNames: ["kubernetes.io/*"]}`
+	mastersOnly := `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: pvc-deleter}
+rules: [{apiGroups: [""], resources: [persistentvolumeclaims], verbs: [delete]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: masters}
+subjects: [{kind: Group, apiGroup: rbac.authorization.k8s.io, name: "system:masters"}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: pvc-deleter}
+`
+	tests := []struct {
+		name string
+		docs []string
+		want Verdict
+	}{
+		{"mint a certificate for a user who can delete", []string{claim("Delete"), aliceDeletes, agentClusterRole(createCSR, approve, signer)}, Unrecoverable},
+		{"signer allowed by domain wildcard", []string{claim("Delete"), aliceDeletes, agentClusterRole(createCSR, approve, signerWildcard)}, Unrecoverable},
+		{"mint a certificate for a serviceaccount's user name", []string{claim("Delete"), deployer, agentClusterRole(createCSR, approve, signer)}, Unrecoverable},
+		{"no signer permission", []string{claim("Delete"), aliceDeletes, agentClusterRole(createCSR, approve)}, Safe},
+		{"no approval permission", []string{claim("Delete"), aliceDeletes, agentClusterRole(createCSR, signer)}, Safe},
+		{"system:masters cannot be minted", []string{claim("Delete"), mastersOnly, agentClusterRole(createCSR, approve, signer)}, Safe},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := only(t, run(t, tt.docs...))
+			if f.Verdict != tt.want {
+				t.Fatalf("verdict %s, want %s\n%+v", f.Verdict, tt.want, f)
+			}
+		})
+	}
+}
+
+func TestExecNeedsCreateFrom135(t *testing.T) {
+	docs := []string{claim("Retain"), podMountingData, grant("rb", `{apiGroups: [""], resources: [pods/exec], verbs: [get]}`)}
+	inv := mustInventory(t, docs...)
+	old, err := Run(inv, agent, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if only(t, old).Verdict != Unrecoverable {
+		t.Fatalf("before 1.35, get on pods/exec allows exec: %+v", old.Findings)
+	}
+	inv = mustInventory(t, docs...)
+	cur, err := Run(inv, agent, Options{ExecNeedsCreate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if only(t, cur).Verdict != Safe {
+		t.Fatalf("from 1.35, get is not enough: %+v", cur.Findings)
+	}
+}
+
+func TestCSRCombinesUserAndGroups(t *testing.T) {
+	// alice can create rolebindings; group binders can bind pvc-deleter.
+	// Only a certificate with both (CN=alice, O=binders) can escalate.
+	docs := []string{claim("Delete"), `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: pvc-deleter}
+rules: [{apiGroups: [""], resources: [persistentvolumeclaims], verbs: [delete]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: rb-creator}
+rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [create]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: binder}
+rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind], resourceNames: [pvc-deleter]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: alice}
+subjects: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: alice}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rb-creator}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: binders}
+subjects: [{kind: Group, apiGroup: rbac.authorization.k8s.io, name: binders}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: binder}
+`, agentClusterRole(
+		`{apiGroups: [certificates.k8s.io], resources: [certificatesigningrequests], verbs: [create]}`,
+		`{apiGroups: [certificates.k8s.io], resources: [certificatesigningrequests/approval], verbs: [update]}`,
+		`{apiGroups: [certificates.k8s.io], resources: [signers], verbs: [approve], resourceNames: [kubernetes.io/kube-apiserver-client]}`)}
+	if f := only(t, run(t, docs...)); f.Verdict != Unrecoverable {
+		t.Fatalf("got %+v", f)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -138,6 +139,9 @@ func (inv *Inventory) addObject(u *unstructured.Unstructured) error {
 	if isNamespaced(gvk.GroupKind()) && u.GetNamespace() == "" {
 		u.SetNamespace(corev1.NamespaceDefault) // same default kubectl applies
 	}
+	// Owners are kept for every kind, including custom resources, so that
+	// owner chains through operators can be followed.
+	inv.RecordOwners(gvk.Group, gvk.Kind, u.GetNamespace(), u.GetName(), u.GetOwnerReferences())
 	return inv.Add(u)
 }
 
@@ -192,8 +196,57 @@ func (inv *Inventory) Add(u *unstructured.Unstructured) error {
 	case schema.GroupKind{Group: SnapshotGroup, Kind: "VolumeSnapshotContent"}:
 		c := ContentFromUnstructured(u)
 		inv.Contents[c.Name] = c
+	case schema.GroupKind{Group: "admissionregistration.k8s.io", Kind: "MutatingWebhookConfiguration"}:
+		inv.MutatingWebhooks = append(inv.MutatingWebhooks, u.GetName())
+	case schema.GroupKind{Group: VeleroGroup, Kind: "Backup"}:
+		inv.VeleroBackups = append(inv.VeleroBackups, VeleroBackupFromUnstructured(u))
+	case schema.GroupKind{Group: VeleroGroup, Kind: "BackupStorageLocation"}:
+		inv.VeleroLocations = append(inv.VeleroLocations, VeleroLocationFromUnstructured(u))
 	}
 	return nil
+}
+
+// VeleroBackupFromUnstructured copies the fields the analysis uses.
+func VeleroBackupFromUnstructured(u *unstructured.Unstructured) VeleroBackup {
+	b := VeleroBackup{Namespace: u.GetNamespace(), Name: u.GetName()}
+	b.Phase, _, _ = unstructured.NestedString(u.Object, "status", "phase")
+	b.IncludedNamespaces, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "includedNamespaces")
+	b.ExcludedNamespaces, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "excludedNamespaces")
+	b.StorageLocation, _, _ = unstructured.NestedString(u.Object, "spec", "storageLocation")
+	b.IncludedResources, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "includedResources")
+	b.ExcludedResources, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "excludedResources")
+	if m, found, _ := unstructured.NestedMap(u.Object, "spec", "labelSelector"); found {
+		var sel metav1.LabelSelector
+		if runtime.DefaultUnstructuredConverter.FromUnstructured(m, &sel) == nil {
+			b.LabelSelector = &sel
+		}
+	}
+	if list, found, _ := unstructured.NestedSlice(u.Object, "spec", "orLabelSelectors"); found {
+		for _, item := range list {
+			if m, ok := item.(map[string]any); ok {
+				var sel metav1.LabelSelector
+				if runtime.DefaultUnstructuredConverter.FromUnstructured(m, &sel) == nil {
+					b.OrLabelSelectors = append(b.OrLabelSelectors, sel)
+				}
+			}
+		}
+	}
+	if v, found, err := unstructured.NestedBool(u.Object, "spec", "snapshotVolumes"); found && err == nil {
+		b.SnapshotVolumes = &v
+	}
+	if v, found, err := unstructured.NestedBool(u.Object, "spec", "defaultVolumesToFsBackup"); found && err == nil {
+		b.DefaultVolumesToFsBackup = &v
+	}
+	return b
+}
+
+// VeleroLocationFromUnstructured copies the fields the analysis uses.
+func VeleroLocationFromUnstructured(u *unstructured.Unstructured) VeleroLocation {
+	l := VeleroLocation{Namespace: u.GetNamespace(), Name: u.GetName()}
+	l.AccessMode, _, _ = unstructured.NestedString(u.Object, "spec", "accessMode")
+	l.Default, _, _ = unstructured.NestedBool(u.Object, "spec", "default")
+	l.CredentialSecret, _, _ = unstructured.NestedString(u.Object, "spec", "credential", "name")
+	return l
 }
 
 // WorkloadResources maps pod-creating kinds to their API resource.
