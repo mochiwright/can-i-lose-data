@@ -391,7 +391,7 @@ func podSA(pod corev1.Pod) string {
 // templateMutable reports whether changing the workload can change the pods
 // it runs. A Job's pod template is immutable.
 func templateMutable(w inventory.Workload) bool {
-	return !(w.Group == "batch" && w.Resource == "jobs")
+	return w.Group != "batch" || w.Resource != "jobs"
 }
 
 // candidateSAs lists ServiceAccounts in ns that hops may target: those that
@@ -622,7 +622,7 @@ func (c *closure) escalateHops(id Identity) bool {
 			continue
 		}
 		old := cr.Name
-		cr.Name = fmt.Sprintf("%s <widened by %s, which can escalate and update it>", old, who)
+		cr.Name = fmt.Sprintf("%s %s %s, which can escalate and update it>", old, rbac.WidenedMarker, who)
 		// Removing the aggregation rule stops the controller from
 		// overwriting the change.
 		cr.AggregationRule = nil
@@ -639,7 +639,7 @@ func (c *closure) escalateHops(id Identity) bool {
 			continue
 		}
 		old := r.Name
-		r.Name = fmt.Sprintf("%s <widened by %s, which can escalate and update it>", old, who)
+		r.Name = fmt.Sprintf("%s %s %s, which can escalate and update it>", old, rbac.WidenedMarker, who)
 		r.Rules = append(r.Rules, everything)
 		c.renameRef("Role", r.Namespace, old, r.Name)
 		changed = true

@@ -1,5 +1,9 @@
 # can-i-lose-data
 
+[![ci](https://github.com/mokshitha-y/can-i-lose-data/actions/workflows/ci.yml/badge.svg)](https://github.com/mokshitha-y/can-i-lose-data/actions/workflows/ci.yml)
+[![Go version](https://img.shields.io/github/go-mod/go-version/mokshitha-y/can-i-lose-data)](go.mod)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
 **Can this Kubernetes credential destroy data that you cannot get back?**
 
 `can-i-lose-data` takes a ServiceAccount, for example the one an AI agent, a
@@ -56,11 +60,26 @@ Summary: 0 unrecoverable, 0 recoverable, 3 safe (of 3 claims)
 
 ## Install
 
+Download a binary for Linux, macOS or Windows from the
+[releases page](https://github.com/mokshitha-y/can-i-lose-data/releases),
+or build it with Go 1.26 or newer:
+
 ```sh
 go install github.com/mokshitha-y/can-i-lose-data/cmd/can-i-lose-data@latest
 ```
 
-Requires Go 1.26 or newer.
+## Quick start
+
+```sh
+# Check the credential an agent or bot uses, in your current cluster
+can-i-lose-data --serviceaccount ai-agents/coding-agent
+
+# Or check manifests before you apply them (no cluster needed)
+can-i-lose-data --from ./deploy --serviceaccount ai-agents/coding-agent
+```
+
+Exit code `1` means at least one claim can be made unrecoverable, so it can
+gate a CI pipeline.
 
 ## Usage
 
@@ -183,6 +202,13 @@ The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
 | Differential testing | The RBAC evaluator gives the same answers as Kubescape's own RBAC rule tests: all 38 cases agree | `make corpus CORPUS_DIR=...` |
 | Coverage | Every statement in the project is run by a test (100%), including live mode against a fake API server; CI fails below 100% | `make cover` |
 | End to end | Every RBAC answer is compared with a real API server's SubjectAccessReview, in a throwaway kind cluster | `make e2e` (also in CI) |
+
+## Contributing
+
+Bug reports, new data-loss paths and fixes are welcome; see
+[CONTRIBUTING.md](CONTRIBUTING.md). A wrong verdict, especially a false SAFE,
+is the most valuable report. Please report security problems privately as
+described in [SECURITY.md](SECURITY.md).
 
 ## License
 

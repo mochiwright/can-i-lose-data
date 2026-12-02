@@ -233,10 +233,15 @@ spec:
 	got := out.String()
 	for _, want := range []string{
 		"UNRECOVERABLE  e2e-shop/data",
+		// The direct grant is shown, not the escalation found below.
 		"can delete persistentvolumeclaims in e2e-shop (RoleBinding e2e-shop/agent-pvc -> Role e2e-shop/pvc-deleter)",
 		"has reclaimPolicy Delete",
 		"can create pods/exec on pod writer",
-		"no VolumeSnapshot of this claim exists",
+		"no snapshot of this volume exists",
+		// A real escalation in every kind cluster: patching the coredns
+		// Deployment runs a pod as the clusterrole-aggregation-controller
+		// ServiceAccount, which can escalate ClusterRoles.
+		"serviceaccount kube-system/clusterrole-aggregation-controller, via: serviceaccount e2e-shop/agent can patch deployments/coredns in kube-system",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output is missing %q\n%s", want, got)

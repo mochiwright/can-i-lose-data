@@ -1,0 +1,20 @@
+name: New data-loss path or feature
+description: Suggest a way of losing data the tool does not check yet, or another improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should the tool check or do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters
+      description: An incident, a source in Kubernetes docs or code, or a real setup where it happens.
+  - type: textarea
+    id: example
+    attributes:
+      label: Example manifests
+      render: yaml

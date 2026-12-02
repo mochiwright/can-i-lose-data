@@ -21,7 +21,7 @@ mutants = [
  ("internal/analyze/analyze.go", 'if nsMatch(b.ExcludedNamespaces, ns) {', 'if false {', "Velero exclusions ignored"),
  ("internal/analyze/analyze.go", 'return pv.Annotations[provisionedByAnnotation] != ""', 'return true', "static Available PVs reported"),
  ("internal/analyze/identity.go", '	if c.inv.Live {\n		return false\n	}', '	if c.inv.Live {\n		return true\n	}', "live pods always have tokens"),
- ("internal/analyze/identity.go", 'return !(w.Group == "batch" && w.Resource == "jobs")', 'return true', "Job templates mutable"),
+ ("internal/analyze/identity.go", 'return w.Group != "batch" || w.Resource != "jobs"', 'return true', "Job templates mutable"),
  ("internal/analyze/identity.go", 'if g != rbac.SuperuserGroup {', 'if true {', "CSR can mint system:masters"),
  ("internal/analyze/node.go", 'if level == "baseline" || level == "restricted" {', 'if level == "restricted" {', "baseline allows hostPath"),
  ("internal/analyze/analyze.go", 'if hasResource(b.ExcludedResources, claimResourceNames...) {', 'if false {', "Velero excluded resources ignored"),

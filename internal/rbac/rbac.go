@@ -80,8 +80,15 @@ func (g Grant) String() string { return g.Binding + " -> " + g.Role }
 // but that the subject could create.
 const HypotheticalMarker = "<would be created"
 
-// Hypothetical reports whether the grant needs a binding to be created first.
-func (g Grant) Hypothetical() bool { return strings.Contains(g.Binding, HypotheticalMarker) }
+// WidenedMarker is part of the name of a role that the subject could widen
+// with escalate.
+const WidenedMarker = "<widened by"
+
+// Hypothetical reports whether the grant depends on a change the subject
+// would make first: creating a binding or widening a role.
+func (g Grant) Hypothetical() bool {
+	return strings.Contains(g.Binding, HypotheticalMarker) || strings.Contains(g.Role, WidenedMarker)
+}
 
 // Evaluator answers RBAC questions for a fixed set of RBAC objects. It is
 // not safe for concurrent use.

@@ -359,3 +359,10 @@ func TestBindingsToTheWrongRoleKindGrantNothing(t *testing.T) {
 		t.Fatalf("got %v", g)
 	}
 }
+
+func TestWidenedGrantsSortAfterDirectOnes(t *testing.T) {
+	g := []Grant{{Binding: "ClusterRoleBinding a", Role: "ClusterRole x " + WidenedMarker + " y>"}, {Binding: "RoleBinding shop/z", Role: "Role shop/r"}}
+	if !g[0].Hypothetical() || g[1].Hypothetical() {
+		t.Fatal("widened roles are hypothetical, direct ones are not")
+	}
+}

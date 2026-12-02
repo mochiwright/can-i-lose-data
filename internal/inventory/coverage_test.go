@@ -143,7 +143,7 @@ func TestFileErrors(t *testing.T) {
 	if err := os.Mkdir(sub, 0o000); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(sub, 0o755)
+	defer func() { _ = os.Chmod(sub, 0o755) }()
 	if _, err := LoadFiles([]string{dir}); err == nil {
 		t.Fatal("unreadable directory must fail")
 	}
