@@ -6,8 +6,22 @@ linters:
     - misspell
     - unconvert
     - unparam
+  settings:
+    errcheck:
+      # Messages to stdout and stderr: if the terminal is gone there is no one
+      # to report the error to. The report itself is written and checked in
+      # one place (report.Text and report.JSON return the write error).
+      exclude-functions:
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - fmt.Fprint
   exclusions:
     rules:
       # Test helpers often get the same argument in every call; that is fine.
       - path: _test\.go
         linters: [unparam]
+
+issues:
+  # Show every issue, not just the first few of each kind.
+  max-issues-per-linter: 0
+  max-same-issues: 0

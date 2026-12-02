@@ -66,9 +66,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.Var(&from, "from", "read manifests from this file or directory instead of a cluster (repeatable)")
 	fs.Var(&namespaces, "namespace", "only analyse claims in this namespace (repeatable)")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintf(stderr, "Usage: can-i-lose-data --serviceaccount NAMESPACE/NAME [flags]\n\n")
-		_, _ = fmt.Fprintf(stderr, "Shows which PersistentVolumeClaims the ServiceAccount can destroy beyond recovery.\n")
-		_, _ = fmt.Fprintf(stderr, "It only reads objects; it never changes anything.\n\n")
+		fmt.Fprintf(stderr, "Usage: can-i-lose-data --serviceaccount NAMESPACE/NAME [flags]\n\n")
+		fmt.Fprintf(stderr, "Shows which PersistentVolumeClaims the ServiceAccount can destroy beyond recovery.\n")
+		fmt.Fprintf(stderr, "It only reads objects; it never changes anything.\n\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -78,7 +78,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if *showVersion {
-		_, _ = fmt.Fprintln(stdout, version)
+		fmt.Fprintln(stdout, version)
 		return exitOK
 	}
 	if fs.NArg() > 0 {
