@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mokshitha-y/can-i-lose-data/internal/fakeapi"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -232,5 +236,86 @@ func TestKubernetesVersion(t *testing.T) {
 	}
 	if code, _, _ := runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent", "--kubernetes-version", "x.y"); code != exitUsage {
 		t.Fatalf("bad version: exit %d", code)
+	}
+}
+
+func TestMainExitCode(t *testing.T) {
+	oldArgs, oldExit := os.Args, exit
+	defer func() { os.Args, exit = oldArgs, oldExit }()
+	got := -1
+	exit = func(code int) { got = code }
+	os.Args = []string{"can-i-lose-data", "--version"}
+	main()
+	if got != exitOK {
+		t.Fatalf("exit code %d", got)
+	}
+}
+
+func TestLiveRunAgainstFakeServer(t *testing.T) {
+	srv := fakeapi.New("1.35", map[string][]map[string]any{
+		"persistentvolumeclaims": {{"metadata": map[string]any{"name": "data", "namespace": "shop"}, "spec": map[string]any{"volumeName": "pv1"}}},
+		"persistentvolumes":      {{"metadata": map[string]any{"name": "pv1"}, "spec": map[string]any{"persistentVolumeReclaimPolicy": "Delete"}}},
+		"clusterroles":           {{"metadata": map[string]any{"name": "del"}, "rules": []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"persistentvolumeclaims"}, "verbs": []any{"delete"}}}}},
+		"clusterrolebindings": {{"metadata": map[string]any{"name": "agent"},
+			"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "agent", "namespace": "shop"}},
+			"roleRef":  map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "del"}}},
+	})
+	defer srv.Close()
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(kubeconfig, []byte(fakeapi.Kubeconfig(srv)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "--kubeconfig", kubeconfig, "--serviceaccount", "shop/agent")
+	if code != exitFindings || !strings.Contains(out, "UNRECOVERABLE  shop/data") {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	// The version came from the cluster, so there is no note about it.
+	if strings.Contains(out, "Kubernetes version is unknown") {
+		t.Fatalf("version not read from the cluster:\n%s", out)
+	}
+	srv.Close()
+	if code, _, _ := runCLI(t, "--kubeconfig", kubeconfig, "--serviceaccount", "shop/agent", "--timeout", "2s"); code != exitUsage {
+		t.Fatalf("unreachable cluster: exit %d", code)
+	}
+}
+
+func TestInvalidRolesAndManyMissingRoles(t *testing.T) {
+	dir := t.TempDir()
+	bad := `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: agg}
+aggregationRule: {clusterRoleSelectors: [{matchExpressions: [{key: a, operator: Bogus}]}]}
+`
+	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "--from", dir, "--serviceaccount", "a/b"); code != exitUsage || !strings.Contains(errOut, "invalid aggregation selector") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+
+	many := t.TempDir()
+	var b strings.Builder
+	for i := 0; i < 7; i++ {
+		fmt.Fprintf(&b, "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: b%d}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: gone-%d}\n", i, i)
+	}
+	if err := os.WriteFile(filepath.Join(many, "m.yaml"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ := runCLI(t, "--from", many, "--serviceaccount", "a/b")
+	if !strings.Contains(out, "and 2 more") {
+		t.Fatalf("missing roles list was not cut:\n%s", out)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestWriteErrorIsReported(t *testing.T) {
+	var errb bytes.Buffer
+	code := run(context.Background(), []string{"--from", example, "--serviceaccount", "prod/coding-agent"}, failingWriter{}, &errb)
+	if code != exitUsage || !strings.Contains(errb.String(), "writing report: disk full") {
+		t.Fatalf("exit %d: %s", code, errb.String())
 	}
 }

@@ -241,3 +241,12 @@ metadata: {name: main, namespace: shop}
 		t.Fatalf("status only: got %+v", f)
 	}
 }
+
+func TestGroupSnapshotMemberAndNamespaceDelete(t *testing.T) {
+	member := strings.Replace(volumeSnapshot("s1", "data", "c1"), "readyToUse: true}", "readyToUse: true, volumeGroupSnapshotName: nightly}", 1)
+	// Deleting the namespace deletes the group snapshot and its members.
+	f := only(t, run(t, csiClaim("Delete", "vol-1"), member, content("c1", "Delete", "vol-1", "s1", true), grant("rb", delPVC, delNS)))
+	if f.Verdict != Unrecoverable || !strings.Contains(strings.Join(f.Recovery, " "), "can delete namespace shop") {
+		t.Fatalf("got %+v", f)
+	}
+}

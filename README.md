@@ -180,7 +180,8 @@ The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
 | Race detector | No data races | `make race` |
 | Fuzzing | Random manifests never crash the parser or the analysis | `make fuzz` |
 | Mutation testing | Realistic bugs are planted one at a time in a copy of the code; the tests must catch every one | `make mutation` |
-| Differential testing | The RBAC evaluator gives the same answers as Kubescape's own rule tests (37 of 38 cases; one documented difference in what "admin-like" means) | `make corpus CORPUS_DIR=...` |
+| Differential testing | The RBAC evaluator gives the same answers as Kubescape's own RBAC rule tests: all 38 cases agree | `make corpus CORPUS_DIR=...` |
+| Coverage | Every statement in the project is run by a test (100%), including live mode against a fake API server; CI fails below 100% | `make cover` |
 | End to end | Every RBAC answer is compared with a real API server's SubjectAccessReview, in a throwaway kind cluster | `make e2e` (also in CI) |
 
 ## License

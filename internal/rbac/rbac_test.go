@@ -347,3 +347,15 @@ func TestRealGrantsSortBeforeHypothetical(t *testing.T) {
 		t.Fatalf("got %v", g)
 	}
 }
+
+func TestBindingsToTheWrongRoleKindGrantNothing(t *testing.T) {
+	roles := []rbacv1.Role{{ObjectMeta: meta("shop", "r"), Rules: []rbacv1.PolicyRule{deletePVC}}}
+	crs := []rbacv1.ClusterRole{{ObjectMeta: meta("", "r"), Rules: []rbacv1.PolicyRule{deletePVC}}}
+	e := mustEval(t, roles, crs,
+		[]rbacv1.RoleBinding{{ObjectMeta: meta("shop", "rb"), Subjects: []rbacv1.Subject{sa("shop", "agent")}, RoleRef: rbacv1.RoleRef{Kind: "Something", Name: "r"}}},
+		// The API rejects a ClusterRoleBinding to a Role.
+		[]rbacv1.ClusterRoleBinding{{ObjectMeta: meta("", "crb"), Subjects: []rbacv1.Subject{sa("shop", "agent")}, RoleRef: rbacv1.RoleRef{Kind: "Role", Name: "r"}}})
+	if g := e.Allowed(agent, pvcReq("shop")); g != nil {
+		t.Fatalf("got %v", g)
+	}
+}

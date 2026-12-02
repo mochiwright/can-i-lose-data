@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -46,17 +47,11 @@ func RESTConfig(kubeconfig, contextName string) (*rest.Config, error) {
 // Notes describes optional APIs that were missing (for example, the snapshot
 // CRDs), so the report can say what was not checked.
 func LoadLive(ctx context.Context, cfg *rest.Config) (*Inventory, []string, error) {
-	cs, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	dyn, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	md, err := metadata.NewForConfig(cfg)
-	if err != nil {
-		return nil, nil, err
+	cs, csErr := kubernetes.NewForConfig(cfg)
+	dyn, dynErr := dynamic.NewForConfig(cfg)
+	md, mdErr := metadata.NewForConfig(cfg)
+	if err := errors.Join(csErr, dynErr, mdErr); err != nil {
+		return nil, nil, fmt.Errorf("client: %w", err)
 	}
 	return loadFromClients(ctx, cs, dyn, md)
 }

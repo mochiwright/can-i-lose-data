@@ -22,8 +22,9 @@ type Identity struct {
 	Path []string
 }
 
-// Limits that keep the closure bounded on very large clusters.
-const (
+// Limits that keep the closure bounded on very large clusters. They are
+// variables so that tests can lower them.
+var (
 	maxIdentities = 5000
 	maxPasses     = 10
 )
@@ -77,28 +78,32 @@ func buildClosure(inv *inventory.Inventory, root rbac.Subject, execVerbs []strin
 		workloadsBy:  map[string][]inventory.Workload{},
 	}
 	c.index()
-	if err := c.rebuild(); err != nil {
-		return nil, err
-	}
-	c.add(Identity{Subject: root})
-	for pass := 0; pass < maxPasses && !c.allPowerful; pass++ {
+	// Each round rebuilds the evaluator, so that bindings and roles changed
+	// by bind and escalate hops in the last round take effect.
+	for round := 0; ; round++ {
+		if err := c.rebuild(); err != nil {
+			return nil, err
+		}
+		if round == 0 {
+			c.add(Identity{Subject: root})
+		}
+		if c.allPowerful {
+			return c, nil
+		}
+		if round == maxPasses {
+			c.truncated = true
+			return c, nil
+		}
 		changed := false
 		for i := 0; i < len(c.ids) && !c.allPowerful; i++ {
 			if c.hops(c.ids[i]) {
 				changed = true
 			}
 		}
-		if err := c.rebuild(); err != nil {
-			return nil, err
-		}
 		if !changed {
 			return c, nil
 		}
-		if pass == maxPasses-1 {
-			c.truncated = true
-		}
 	}
-	return c, nil
 }
 
 func (c *closure) rebuild() error {
@@ -212,10 +217,10 @@ func next(id Identity, step string, to rbac.Subject) Identity {
 // It reports whether anything new was found. Hops that can reach any
 // identity (impersonation, bind, escalate) run before the per-namespace
 // fan-out, so a size cap drops the least valuable results first.
+//
+// A superuser never gets here: it can do everything, so the search stops
+// as soon as one is found.
 func (c *closure) hops(id Identity) bool {
-	if slices.Contains(id.Subject.Groups, rbac.SuperuserGroup) {
-		return false // nothing to gain
-	}
 	changed := c.impersonateHops(id)
 	changed = c.csrHops(id) || changed
 	changed = c.bindHops(id, "") || changed

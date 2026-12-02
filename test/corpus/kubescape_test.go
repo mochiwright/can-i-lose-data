@@ -61,16 +61,18 @@ var rules = map[string]capability{
 		{Verb: "list", Resource: "secrets"},
 		{Verb: "watch", Resource: "secrets"},
 	}},
+	// Kubescape counts wildcard verbs and resources as admin-like, in the
+	// core group as well as across all groups. A made-up verb on a made-up
+	// resource is only allowed by such wildcards.
 	"rule-list-all-cluster-admins-v1": {[]rbac.Request{
 		{Verb: "can-i-lose-data-probe", Group: "probe.example", Resource: "probes"},
+		{Verb: "can-i-lose-data-probe", Group: "", Resource: "probes"},
 	}},
 }
 
-// knownDifferences are cases where Kubescape's rule asks a broader question
-// than "can do everything", with the reason.
-var knownDifferences = map[string]string{
-	"rule-list-all-cluster-admins-v1/clusterrole-rolebinding": "Kubescape counts apiGroups [\"\"] with resources and verbs \"*\" as admin-like; this tool counts only a full wildcard as able to do everything",
-}
+// knownDifferences are cases where the two tools answer different
+// questions, with the reason. There are none at present.
+var knownDifferences = map[string]string{}
 
 var subjectRE = regexp.MustCompile(`Subject: ([A-Za-z]+)-(\S+) `)
 

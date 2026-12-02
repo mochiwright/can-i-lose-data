@@ -24,7 +24,8 @@ import (
 // SnapshotGroup is the API group of the CSI snapshot kinds.
 const SnapshotGroup = "snapshot.storage.k8s.io"
 
-const maxManifestBytes = 64 << 20
+// maxManifestBytes caps each file read. It is a variable so tests can lower it.
+var maxManifestBytes int64 = 64 << 20
 
 // LoadFiles reads every .yaml, .yml and .json file in paths (files or
 // directories, walked recursively) into one inventory. Kinds the analysis
@@ -92,7 +93,7 @@ func readCapped(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxManifestBytes {
+	if int64(len(data)) > maxManifestBytes {
 		return nil, fmt.Errorf("%s: file is larger than %d MiB", path, maxManifestBytes>>20)
 	}
 	return data, nil
@@ -121,13 +122,16 @@ func (inv *Inventory) AddManifests(data []byte) error {
 
 func (inv *Inventory) addObject(u *unstructured.Unstructured) error {
 	if u.IsList() {
-		return u.EachListItem(func(o runtime.Object) error {
-			item, ok := o.(*unstructured.Unstructured)
-			if !ok {
-				return fmt.Errorf("unexpected list item type %T", o)
+		list, err := u.ToList()
+		if err != nil {
+			return err
+		}
+		for i := range list.Items {
+			if err := inv.addObject(&list.Items[i]); err != nil {
+				return err
 			}
-			return inv.addObject(item)
-		})
+		}
+		return nil
 	}
 	gvk := u.GroupVersionKind()
 	if gvk.Kind == "" {

@@ -22,9 +22,9 @@ jobs:
       - name: vet
         run: go vet ./... && go vet -tags e2e ./...
       - name: test (race)
-        run: go test -race -count=1 -coverprofile=coverage.out ./...
-      - name: coverage
-        run: go tool cover -func=coverage.out | tail -1
+        run: go test -race -count=1 ./...
+      - name: coverage must be 100%
+        run: make cover
       - name: fuzz (short)
         run: |
           go test ./internal/inventory -run '^$' -fuzz FuzzAddManifests -fuzztime 30s

@@ -45,3 +45,17 @@ func TestSafeFindingsAreOnlyCounted(t *testing.T) {
 		t.Fatalf("got:\n%s", b.String())
 	}
 }
+
+func TestLongReachableListIsCut(t *testing.T) {
+	r := analyze.Result{Subject: "s"}
+	for i := 0; i < maxReachableShown+3; i++ {
+		r.Reachable = append(r.Reachable, analyze.Identity{Path: []string{"hop"}})
+	}
+	var b bytes.Buffer
+	if err := Text(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Can also act as 13 other identities") || !strings.Contains(b.String(), "... and 3 more") {
+		t.Fatalf("got:\n%s", b.String())
+	}
+}

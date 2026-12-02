@@ -2,7 +2,7 @@ E2E_CLUSTER    ?= can-i-lose-data-e2e
 E2E_KUBECONFIG := $(CURDIR)/.e2e/kubeconfig
 VERSION        ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test race fuzz lint mutation corpus e2e e2e-up e2e-down clean
+.PHONY: build test race cover fuzz lint mutation corpus e2e e2e-up e2e-down clean
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/can-i-lose-data ./cmd/can-i-lose-data
@@ -12,6 +12,12 @@ test:
 
 race:
 	go test -race -count=1 ./...
+
+# Fails unless every statement in the project is covered by a test.
+cover:
+	go test -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+	@go tool cover -func=coverage.out | tail -1
+	@go tool cover -func=coverage.out | tail -1 | grep -q '100.0%' || (echo "coverage is below 100%"; exit 1)
 
 fuzz:
 	go test ./internal/inventory -run '^$$' -fuzz FuzzAddManifests -fuzztime 60s
