@@ -239,6 +239,41 @@ func TestKubernetesVersion(t *testing.T) {
 	}
 }
 
+func TestKubectlPluginName(t *testing.T) {
+	for argv0, want := range map[string]string{
+		"/usr/local/bin/can-i-lose-data":                   "can-i-lose-data",
+		"can-i-lose-data.exe":                              "can-i-lose-data",
+		"/home/u/.krew/bin/kubectl-can_i_lose_data":        "kubectl can-i-lose-data",
+		`C:\Users\u\.krew\bin\kubectl-can_i_lose_data.exe`: "kubectl can-i-lose-data",
+	} {
+		if got := displayName(argv0); got != want {
+			t.Errorf("displayName(%q) = %q, want %q", argv0, got, want)
+		}
+	}
+
+	old := progName
+	defer func() { progName = old }()
+	progName = displayName("kubectl-can_i_lose_data")
+	if _, _, errOut := runCLI(t, "-h"); !strings.Contains(errOut, "Usage: kubectl can-i-lose-data --serviceaccount") {
+		t.Fatalf("help does not use the plugin name:\n%s", errOut)
+	}
+}
+
+func TestKubectlStyleShortFlags(t *testing.T) {
+	long, outLong, _ := runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent", "--namespace", "prod", "--output", "json")
+	short, outShort, _ := runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent", "-n", "prod", "-o", "json")
+	if long != short || outLong != outShort {
+		t.Fatalf("-n/-o differ from --namespace/--output: exit %d vs %d", long, short)
+	}
+	if !strings.Contains(outShort, `"schemaVersion"`) {
+		t.Fatalf("-o json did not produce JSON:\n%s", outShort)
+	}
+	_, outOther, _ := runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent", "-n", "nowhere", "-o", "json")
+	if outOther == outShort {
+		t.Fatal("-n did not filter namespaces")
+	}
+}
+
 func TestMainExitCode(t *testing.T) {
 	oldArgs, oldExit := os.Args, exit
 	defer func() { os.Args, exit = oldArgs, oldExit }()

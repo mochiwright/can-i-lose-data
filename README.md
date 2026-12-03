@@ -106,8 +106,8 @@ your `PATH`.
 provenance, made in GitHub Actions from this repository:
 
 ```sh
-gh attestation verify can-i-lose-data_v0.2.1_linux_amd64.tar.gz --repo mokshitha-y/can-i-lose-data
-gh attestation verify oci://ghcr.io/mokshitha-y/can-i-lose-data:v0.2.1 --repo mokshitha-y/can-i-lose-data
+gh attestation verify can-i-lose-data_v0.3.0_linux_amd64.tar.gz --repo mokshitha-y/can-i-lose-data
+gh attestation verify oci://ghcr.io/mokshitha-y/can-i-lose-data:v0.3.0 --repo mokshitha-y/can-i-lose-data
 ```
 
 Each archive also has an SPDX SBOM next to it on the release page.
@@ -132,7 +132,7 @@ when a claim can be made unrecoverable, and the report appears in the job
 summary.
 
 ```yaml
-- uses: mokshitha-y/can-i-lose-data@v0.2.1
+- uses: mokshitha-y/can-i-lose-data@v0.3.0
   with:
     serviceaccount: ai-agents/coding-agent
     from: deploy/        # manifests; leave out to read the cluster in KUBECONFIG
@@ -180,8 +180,8 @@ can-i-lose-data --serviceaccount prod/coding-agent --output json --namespace pro
 | `--serviceaccount ns/name` | The credential to analyse (required) |
 | `--from path` | Read manifests from a file or directory instead of a cluster (repeatable) |
 | `--kubeconfig`, `--context` | Which cluster to read |
-| `--namespace ns` | Only analyse claims in this namespace (repeatable) |
-| `--output text\|json` | Output format (JSON has a `schemaVersion`) |
+| `--namespace ns`, `-n ns` | Only analyse claims in this namespace (repeatable) |
+| `--output text\|json`, `-o` | Output format (JSON has a `schemaVersion`) |
 | `--fail-on unrecoverable\|recoverable\|never` | When to exit with code 1 (default `unrecoverable`) |
 | `--no-builtin-roles` | With `--from`, do not add Kubernetes' built-in roles |
 | `--kubernetes-version` | The cluster's version (read from the cluster when live); before 1.35, `get` on `pods/exec` allows exec |

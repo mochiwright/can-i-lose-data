@@ -20,6 +20,10 @@ import (
 	"github.com/mokshitha-y/can-i-lose-data/internal/inventory"
 	"github.com/mokshitha-y/can-i-lose-data/internal/rbac"
 	"github.com/mokshitha-y/can-i-lose-data/internal/report"
+
+	// Lets kubeconfigs that use the OIDC auth provider work. Exec-based
+	// credentials (EKS, GKE, AKS) work without it.
+	_ "k8s.io/client-go/plugin/pkg/client/auth"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -35,7 +39,24 @@ const (
 // exit is os.Exit, replaced in tests.
 var exit = os.Exit
 
+// progName is the command name shown in help: "kubectl can-i-lose-data"
+// when run as a kubectl plugin, "can-i-lose-data" otherwise.
+var progName = "can-i-lose-data"
+
+// displayName returns the name to show for a program started as argv0.
+// kubectl runs plugins as kubectl-<name>, with dashes in <name> written as
+// underscores.
+func displayName(argv0 string) string {
+	// Both separators: the plugin may be started with a Windows path.
+	base := argv0[strings.LastIndexAny(argv0, `/\`)+1:]
+	if strings.HasPrefix(base, "kubectl-") {
+		return "kubectl can-i-lose-data"
+	}
+	return "can-i-lose-data"
+}
+
 func main() {
+	progName = displayName(os.Args[0])
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
@@ -65,8 +86,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	)
 	fs.Var(&from, "from", "read manifests from this file or directory instead of a cluster (repeatable)")
 	fs.Var(&namespaces, "namespace", "only analyse claims in this namespace (repeatable)")
+	fs.Var(&namespaces, "n", "shorthand for --namespace")
+	fs.StringVar(output, "o", "text", "shorthand for --output")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: can-i-lose-data --serviceaccount NAMESPACE/NAME [flags]\n\n")
+		fmt.Fprintf(stderr, "Usage: %s --serviceaccount NAMESPACE/NAME [flags]\n\n", progName)
 		fmt.Fprintf(stderr, "Shows which PersistentVolumeClaims the ServiceAccount can destroy beyond recovery.\n")
 		fmt.Fprintf(stderr, "It only reads objects; it never changes anything.\n\n")
 		fs.PrintDefaults()
