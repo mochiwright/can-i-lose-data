@@ -3,6 +3,8 @@
 [![ci](https://github.com/mokshitha-y/can-i-lose-data/actions/workflows/ci.yml/badge.svg)](https://github.com/mokshitha-y/can-i-lose-data/actions/workflows/ci.yml)
 [![Go version](https://img.shields.io/github/go-mod/go-version/mokshitha-y/can-i-lose-data)](go.mod)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/mokshitha-y/can-i-lose-data)](https://github.com/mokshitha-y/can-i-lose-data/releases/latest)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mokshitha-y/can-i-lose-data/badge)](https://scorecard.dev/viewer/?uri=github.com/mokshitha-y/can-i-lose-data)
 
 **Can this Kubernetes credential destroy data that you cannot get back?**
 
@@ -15,6 +17,16 @@ Deleting a claim whose volume uses `reclaimPolicy: Retain` loses nothing. A
 snapshot saves you, unless the same credential can delete the snapshot too.
 This tool joins RBAC with the real state of your volumes and snapshots and
 answers the question that matters.
+
+## Try it in 60 seconds
+
+No cluster needed: the repository ships an example of a real incident pattern.
+
+```sh
+brew install mokshitha-y/tap/can-i-lose-data
+git clone --depth 1 https://github.com/mokshitha-y/can-i-lose-data && cd can-i-lose-data
+can-i-lose-data --from examples/agent-incident --serviceaccount prod/coding-agent
+```
 
 ## Why
 
@@ -60,13 +72,27 @@ Summary: 0 unrecoverable, 0 recoverable, 3 safe (of 3 claims)
 
 ## Install
 
-Download a binary for Linux, macOS or Windows from the
-[releases page](https://github.com/mokshitha-y/can-i-lose-data/releases),
-or build it with Go 1.26 or newer:
+| Method | Command |
+|---|---|
+| Homebrew (macOS, Linux) | `brew install mokshitha-y/tap/can-i-lose-data` |
+| Container image | `docker run --rm -v ~/.kube:/home/nonroot/.kube:ro ghcr.io/mokshitha-y/can-i-lose-data --serviceaccount prod/coding-agent` |
+| Go 1.26+ | `go install github.com/mokshitha-y/can-i-lose-data/cmd/can-i-lose-data@latest` |
+| Binaries | Linux, macOS and Windows on the [releases page](https://github.com/mokshitha-y/can-i-lose-data/releases) |
+
+**As a kubectl plugin.** Homebrew also installs `kubectl-can_i_lose_data`,
+so `kubectl can-i-lose-data --serviceaccount prod/coding-agent` works. With
+another install method, copy or link the binary under that name anywhere on
+your `PATH`.
+
+**Verify a download.** Every archive and image comes with signed build
+provenance, made in GitHub Actions from this repository:
 
 ```sh
-go install github.com/mokshitha-y/can-i-lose-data/cmd/can-i-lose-data@latest
+gh attestation verify can-i-lose-data_v0.2.0_linux_amd64.tar.gz --repo mokshitha-y/can-i-lose-data
+gh attestation verify oci://ghcr.io/mokshitha-y/can-i-lose-data:v0.2.0 --repo mokshitha-y/can-i-lose-data
 ```
+
+Each archive also has an SPDX SBOM next to it on the release page.
 
 ## Quick start
 
@@ -80,6 +106,35 @@ can-i-lose-data --from ./deploy --serviceaccount ai-agents/coding-agent
 
 Exit code `1` means at least one claim can be made unrecoverable, so it can
 gate a CI pipeline.
+
+## In CI: GitHub Action
+
+Check the credentials in your manifests on every pull request. The step fails
+when a claim can be made unrecoverable, and the report appears in the job
+summary.
+
+```yaml
+- uses: mokshitha-y/can-i-lose-data@v0.2.0
+  with:
+    serviceaccount: ai-agents/coding-agent
+    from: deploy/        # manifests; leave out to read the cluster in KUBECONFIG
+    fail-on: unrecoverable
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `serviceaccount` | (required) | `NAMESPACE/NAME` to analyse |
+| `from` | | Manifest files or directories, one per line |
+| `namespace` | | Only these namespaces, one per line |
+| `fail-on` | `unrecoverable` | `unrecoverable`, `recoverable` or `never` |
+| `output` | `text` | `text` or `json` |
+| `kubernetes-version` | | e.g. `1.35` |
+| `version` | the action's tag | Release to run |
+| `args` | | Extra flags |
+
+Outputs: `exit-code` and `report` (path of the report file). The action
+downloads the release binary and checks it against `checksums.txt` before
+running it.
 
 ## Usage
 
@@ -185,8 +240,7 @@ The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Roadmap
 
-- Node-level paths (hostPath, `nodes/proxy`) and CSR-based identities
-- SARIF output and a GitHub Action
+- SARIF output, so findings appear in GitHub code scanning
 - A generated least-privilege Role for the analysed credential
 - Inputs from AI-agent configs (for example kagent Agents and MCP servers)
 

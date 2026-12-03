@@ -2,7 +2,7 @@ E2E_CLUSTER    ?= can-i-lose-data-e2e
 E2E_KUBECONFIG := $(CURDIR)/.e2e/kubeconfig
 VERSION        ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test race cover fuzz lint mutation corpus e2e e2e-up e2e-down clean
+.PHONY: build test race cover fuzz lint mutation corpus e2e e2e-up e2e-down demo release-check clean
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/can-i-lose-data ./cmd/can-i-lose-data
@@ -47,5 +47,14 @@ e2e-up:
 e2e-down:
 	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
 
+# Re-records docs/demo.gif (needs vhs).
+demo: build
+	vhs docs/demo.tape
+
+# Builds every release artifact locally without publishing (needs goreleaser).
+release-check:
+	goreleaser check
+	goreleaser release --snapshot --clean --skip=docker
+
 clean:
-	rm -rf bin .e2e
+	rm -rf bin .e2e dist

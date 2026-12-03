@@ -4,6 +4,30 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-03
+
+Easier to install and to run in CI. The analysis is unchanged.
+
+### Added
+
+- GitHub Action (`uses: mokshitha-y/can-i-lose-data@v0.2.0`): runs the
+  check in a workflow, verifies the downloaded binary against
+  `checksums.txt`, fails on findings and writes the report to the job
+  summary. Tested in CI on Linux, macOS and Windows runners.
+- Container image `ghcr.io/mokshitha-y/can-i-lose-data` for `linux/amd64`
+  and `linux/arm64`, based on distroless `static:nonroot`.
+- Homebrew tap: `brew install mokshitha-y/tap/can-i-lose-data`, which also
+  installs the `kubectl can-i-lose-data` plugin name.
+- Krew manifest template (`.krew.yaml`) and automatic index updates.
+- Signed build provenance for every archive and the image
+  (`gh attestation verify`), and an SPDX SBOM per archive.
+- OpenSSF Scorecard workflow; all workflow actions are pinned by commit.
+
+### Changed
+
+- Releases are built with GoReleaser. Archives now hold the files directly
+  instead of a top-level folder, and a `windows/arm64` build is included.
+
 ## [0.1.0] - 2026-12-02
 
 First release.
