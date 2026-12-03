@@ -7,7 +7,7 @@ metadata:
 spec:
   version: {{ .TagName }}
   homepage: https://github.com/mokshitha-y/can-i-lose-data
-  shortDescription: Find credentials that can destroy data beyond recovery
+  shortDescription: Find PVCs a credential can destroy beyond recovery
   description: |
     Takes a ServiceAccount and reports every PersistentVolumeClaim it can make
     unrecoverable, with a proof path. It joins RBAC (including the identities
@@ -18,9 +18,6 @@ spec:
     The identity that runs the plugin needs read access to RBAC objects, PVs,
     PVCs, pods, workloads, snapshots and Velero objects. A ClusterRole with
     exactly these permissions is in deploy/scanner-rbac.yaml in the repository.
-
-    Example:
-      kubectl can-i-lose-data --serviceaccount prod/coding-agent
   platforms:
     - selector:
         matchLabels:
@@ -51,4 +48,10 @@ spec:
           os: windows
           arch: amd64
       {{ addURIAndSha "https://github.com/mokshitha-y/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_windows_amd64.zip" .TagName }}
+      bin: can-i-lose-data.exe
+    - selector:
+        matchLabels:
+          os: windows
+          arch: arm64
+      {{ addURIAndSha "https://github.com/mokshitha-y/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_windows_arm64.zip" .TagName }}
       bin: can-i-lose-data.exe
