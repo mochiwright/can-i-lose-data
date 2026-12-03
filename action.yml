@@ -1,6 +1,6 @@
 name: can-i-lose-data
 description: Fail the build when a Kubernetes credential can destroy data beyond recovery
-author: mokshitha-y
+author: mochiwright
 branding:
   icon: shield
   color: red
@@ -63,7 +63,7 @@ runs:
           version="$ACTION_REF"
         fi
         if [ -z "$version" ] || [ "$version" = latest ]; then
-          version=$(gh release view --repo mokshitha-y/can-i-lose-data --json tagName --jq .tagName)
+          version=$(gh release view --repo mochiwright/can-i-lose-data --json tagName --jq .tagName)
         fi
         case "$RUNNER_OS" in
           Linux) os=linux ;; macOS) os=darwin ;; Windows) os=windows ;;
@@ -78,7 +78,7 @@ runs:
         archive="can-i-lose-data_${version}_${os}_${arch}.${ext}"
         dir="$RUNNER_TEMP/can-i-lose-data-$version"
         mkdir -p "$dir"
-        gh release download "$version" --repo mokshitha-y/can-i-lose-data \
+        gh release download "$version" --repo mochiwright/can-i-lose-data \
           --pattern "$archive" --pattern checksums.txt --dir "$dir" --clobber
         cd "$dir"
         line=$(grep " $archive\$" checksums.txt) || { echo "::error::$archive is not in checksums.txt"; exit 1; }

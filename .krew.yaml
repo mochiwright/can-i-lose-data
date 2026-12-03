@@ -6,7 +6,7 @@ metadata:
   name: can-i-lose-data
 spec:
   version: {{ .TagName }}
-  homepage: https://github.com/mokshitha-y/can-i-lose-data
+  homepage: https://github.com/mochiwright/can-i-lose-data
   shortDescription: Find PVCs a credential can destroy beyond recovery
   description: |
     Takes a ServiceAccount and reports every PersistentVolumeClaim it can make
@@ -23,35 +23,35 @@ spec:
         matchLabels:
           os: linux
           arch: amd64
-      {{ addURIAndSha "https://github.com/mokshitha-y/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_linux_amd64.tar.gz" .TagName }}
+      {{ addURIAndSha "https://github.com/mochiwright/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_linux_amd64.tar.gz" .TagName }}
       bin: can-i-lose-data
     - selector:
         matchLabels:
           os: linux
           arch: arm64
-      {{ addURIAndSha "https://github.com/mokshitha-y/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_linux_arm64.tar.gz" .TagName }}
+      {{ addURIAndSha "https://github.com/mochiwright/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_linux_arm64.tar.gz" .TagName }}
       bin: can-i-lose-data
     - selector:
         matchLabels:
           os: darwin
           arch: amd64
-      {{ addURIAndSha "https://github.com/mokshitha-y/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_darwin_amd64.tar.gz" .TagName }}
+      {{ addURIAndSha "https://github.com/mochiwright/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_darwin_amd64.tar.gz" .TagName }}
       bin: can-i-lose-data
     - selector:
         matchLabels:
           os: darwin
           arch: arm64
-      {{ addURIAndSha "https://github.com/mokshitha-y/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_darwin_arm64.tar.gz" .TagName }}
+      {{ addURIAndSha "https://github.com/mochiwright/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_darwin_arm64.tar.gz" .TagName }}
       bin: can-i-lose-data
     - selector:
         matchLabels:
           os: windows
           arch: amd64
-      {{ addURIAndSha "https://github.com/mokshitha-y/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_windows_amd64.zip" .TagName }}
+      {{ addURIAndSha "https://github.com/mochiwright/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_windows_amd64.zip" .TagName }}
       bin: can-i-lose-data.exe
     - selector:
         matchLabels:
           os: windows
           arch: arm64
-      {{ addURIAndSha "https://github.com/mokshitha-y/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_windows_arm64.zip" .TagName }}
+      {{ addURIAndSha "https://github.com/mochiwright/can-i-lose-data/releases/download/{{ .TagName }}/can-i-lose-data_{{ .TagName }}_windows_arm64.zip" .TagName }}
       bin: can-i-lose-data.exe

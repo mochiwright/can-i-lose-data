@@ -18,8 +18,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/inventory"
-	"github.com/mokshitha-y/can-i-lose-data/internal/rbac"
+	"github.com/mochiwright/can-i-lose-data/internal/inventory"
+	"github.com/mochiwright/can-i-lose-data/internal/rbac"
 )
 
 // Verdict is the outcome for one claim. Higher is worse.

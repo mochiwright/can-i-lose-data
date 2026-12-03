@@ -22,8 +22,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/inventory"
-	"github.com/mokshitha-y/can-i-lose-data/internal/rbac"
+	"github.com/mochiwright/can-i-lose-data/internal/inventory"
+	"github.com/mochiwright/can-i-lose-data/internal/rbac"
 )
 
 const fixtures = `
