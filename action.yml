@@ -127,4 +127,18 @@ runs:
           cat "$report"
           echo '```'
         } >> "$GITHUB_STEP_SUMMARY"
-        exit $code
+        # Fail in the next step, so that this step's outputs are kept.
+        exit 0
+
+    - name: Fail on findings
+      if: steps.run.outputs.exit-code != '0'
+      shell: bash
+      env:
+        CODE: ${{ steps.run.outputs.exit-code }}
+      run: |
+        if [ "$CODE" = 1 ]; then
+          echo "::error::can-i-lose-data found claims at or above fail-on; see the report above"
+        else
+          echo "::error::can-i-lose-data exited with code $CODE"
+        fi
+        exit "$CODE"
