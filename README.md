@@ -148,9 +148,14 @@ summary.
 | `version` | the action's tag | Release to run |
 | `args` | | Extra flags |
 
-Outputs: `exit-code` and `report` (path of the report file). The action
-downloads the release binary and checks it against `checksums.txt` before
-running it.
+Outputs: `exit-code` and `report` (path of the report file). GitHub drops
+an action's outputs when it fails, so when the step fails on findings, read
+the report in the job summary or at
+`${{ runner.temp }}/can-i-lose-data-report.txt`. To always continue and
+decide yourself, set `fail-on: never`.
+
+The action downloads the release binary and checks it against
+`checksums.txt` before running it.
 
 ## Usage
 

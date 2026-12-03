@@ -103,18 +103,25 @@ jobs:
           serviceaccount: prod/readonly-agent
           from: examples/agent-incident
           output: json
+      - name: report without failing
+        id: never
+        uses: ./
+        with:
+          serviceaccount: prod/coding-agent
+          from: examples/agent-incident
+          fail-on: never
       - name: check results
         shell: bash
         env:
           UNSAFE_OUTCOME: ${{ steps.unsafe.outcome }}
-          UNSAFE_CODE: ${{ steps.unsafe.outputs.exit-code }}
-          UNSAFE_REPORT: ${{ steps.unsafe.outputs.report }}
           SAFE_CODE: ${{ steps.safe.outputs.exit-code }}
           SAFE_REPORT: ${{ steps.safe.outputs.report }}
+          NEVER_CODE: ${{ steps.never.outputs.exit-code }}
+          NEVER_REPORT: ${{ steps.never.outputs.report }}
         run: |
           set -eux
           test "$UNSAFE_OUTCOME" = failure
-          test "$UNSAFE_CODE" = 1
-          grep -q 'UNRECOVERABLE  prod/orders-db' "$UNSAFE_REPORT"
           test "$SAFE_CODE" = 0
           grep -q '"schemaVersion"' "$SAFE_REPORT"
+          test "$NEVER_CODE" = 0
+          grep -q 'UNRECOVERABLE  prod/orders-db' "$NEVER_REPORT"
