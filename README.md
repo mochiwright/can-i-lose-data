@@ -18,6 +18,8 @@ snapshot saves you, unless the same credential can delete the snapshot too.
 This tool joins RBAC with the real state of your volumes and snapshots and
 answers the question that matters.
 
+![can-i-lose-data finds a coding agent that can destroy a database volume and its snapshot](docs/demo.gif)
+
 ## Try it in 60 seconds
 
 No cluster needed: the repository ships an example of a real incident pattern.
