@@ -5,6 +5,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/mochiwright/can-i-lose-data)](https://github.com/mochiwright/can-i-lose-data/releases/latest)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mochiwright/can-i-lose-data/badge)](https://scorecard.dev/viewer/?uri=github.com/mochiwright/can-i-lose-data)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17434/badge)](https://www.bestpractices.dev/projects/17434)
 
 **Can this Kubernetes credential destroy data that you cannot get back?**
 
