@@ -5,7 +5,7 @@ Output docs/demo.gif
 Set Shell bash
 Set FontSize 13
 Set Width 1920
-Set Height 1080
+Set Height 700
 Set Padding 24
 Set TypingSpeed 35ms
 Set Theme "Builtin Dark"
