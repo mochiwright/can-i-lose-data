@@ -21,7 +21,6 @@ cat <<RUBY
 class CanILoseData < Formula
   desc "Find Kubernetes credentials that can destroy data beyond recovery"
   homepage "https://github.com/mokshitha-y/can-i-lose-data"
-  version "${tag#v}"
   license "Apache-2.0"
 
   on_macos do
