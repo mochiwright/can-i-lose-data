@@ -49,27 +49,19 @@ pattern. A "coding agent" was given a broad `ops` role in `prod`:
 $ can-i-lose-data --from examples/agent-incident --serviceaccount prod/coding-agent
 can-i-lose-data: serviceaccount prod/coding-agent
 
-Can also act as 2 other identities:
-  - serviceaccount prod/default, via: serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and such a pod can run as serviceaccount prod/default
-  - serviceaccount prod/readonly-agent, via: serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and such a pod can run as serviceaccount prod/readonly-agent
+Can also act as 2 other identities: serviceaccount prod/default, serviceaccount prod/readonly-agent
 
-UNRECOVERABLE  prod/orders-db
-  * serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
-    -> PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim
-  * serviceaccount prod/coding-agent can patch persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and an ownerReference to an object that does not exist makes the garbage collector delete the claim
-    -> PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim
-  * serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
-    -> a new pod can mount the claim and overwrite its data, whatever the reclaim policy
-  no backup: VolumeSnapshot orders-db-nightly: serviceaccount prod/coding-agent can delete volumesnapshots in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and its content snapcontent-orders-nightly has deletionPolicy Delete, so the stored snapshot is deleted too
+Root causes: every path starts with one of these bindings of serviceaccount prod/coding-agent.
+Removing or narrowing them is where a fix starts.
 
-RECOVERABLE    prod/uploads
-  * serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
-    -> PV pvc-91c2 has reclaimPolicy Retain, so the disk is kept when the claim is deleted
-  * serviceaccount prod/coding-agent can patch persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and an ownerReference to an object that does not exist makes the garbage collector delete the claim
-    -> PV pvc-91c2 has reclaimPolicy Retain, so the disk is kept when the claim is deleted
-  * serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
-    -> a new pod can mount the claim and overwrite its data, whatever the reclaim policy
-  protected: VolumeSnapshot uploads-weekly is ready and its content snapcontent-uploads-weekly has deletionPolicy Retain
+  [1] RoleBinding prod/coding-agent-ops -> ClusterRole ops
+      leads to 1 unrecoverable and 1 recoverable
+      for example, prod/orders-db:
+        serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
+        -> PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim
+
+UNRECOVERABLE  prod/orders-db  [1]
+RECOVERABLE    prod/uploads    [1]
 
 Summary: 1 unrecoverable, 1 recoverable, 1 safe (of 3 claims)
 
@@ -78,7 +70,16 @@ Notes:
   - Only the RBAC authorizer is modelled. Admission policies, webhooks or finalizers that block deletes are not.
   - Only built-in pod controllers are checked. Operators or custom resources that create pods from a spec the subject can edit are not.
   - Snapshots are trusted as backups. If your CSI driver stores snapshots on the same disk as the volume, they are not real backups.
+
+Run with --verbose to see every path for every claim.
 ```
+
+The report starts from the **root causes**: the bindings of the credential
+that every path starts from, each with how many claims it leads to and one
+example path. On a real cluster, hundreds of findings usually trace back to
+one or two bindings, so this is where a fix starts. Each claim is then one
+line that points to its root causes; `--verbose` prints every path for every
+claim, and `--output json` has both.
 
 The same cluster with a read-only agent:
 
@@ -107,8 +108,8 @@ your `PATH`.
 provenance, made in GitHub Actions from this repository:
 
 ```sh
-gh attestation verify can-i-lose-data_v0.4.0_linux_amd64.tar.gz --repo mochiwright/can-i-lose-data
-gh attestation verify oci://ghcr.io/mochiwright/can-i-lose-data:v0.4.0 --repo mochiwright/can-i-lose-data
+gh attestation verify can-i-lose-data_v0.5.0_linux_amd64.tar.gz --repo mochiwright/can-i-lose-data
+gh attestation verify oci://ghcr.io/mochiwright/can-i-lose-data:v0.5.0 --repo mochiwright/can-i-lose-data
 ```
 
 Each archive also has an SPDX SBOM next to it on the release page.
@@ -133,7 +134,7 @@ when a claim can be made unrecoverable, and the report appears in the job
 summary.
 
 ```yaml
-- uses: mochiwright/can-i-lose-data@v0.4.0
+- uses: mochiwright/can-i-lose-data@v0.5.0
   with:
     serviceaccount: ai-agents/coding-agent
     from: deploy/        # manifests; leave out to read the cluster in KUBECONFIG
@@ -183,6 +184,7 @@ can-i-lose-data --serviceaccount prod/coding-agent --output json --namespace pro
 | `--kubeconfig`, `--context` | Which cluster to read |
 | `--namespace ns`, `-n ns` | Only analyse claims in this namespace (repeatable) |
 | `--output text\|json`, `-o` | Output format (JSON has a `schemaVersion`) |
+| `--verbose`, `-v` | Text output: every path for every claim, not only the root causes |
 | `--fail-on unrecoverable\|recoverable\|never` | When to exit with code 1 (default `unrecoverable`) |
 | `--no-builtin-roles` | With `--from`, do not add Kubernetes' built-in roles |
 | `--kubernetes-version` | The cluster's version (read from the cluster when live); before 1.35, `get` on `pods/exec` allows exec |
@@ -214,7 +216,7 @@ The credential is not checked alone. The tool first finds every identity it
 can **become**: by creating a pod that runs as another ServiceAccount, by
 exec into a pod, by requesting or reading a token, by impersonation, or by
 `bind`/`escalate` on roles. Every check runs for all of them, and the proof
-path shows the chain:
+path (`--verbose`) shows the chain:
 
 ```text
 UNRECOVERABLE  shop/orders-db

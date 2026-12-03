@@ -81,6 +81,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		failOn      = fs.String("fail-on", "unrecoverable", "exit 1 when a claim is at least this bad: unrecoverable, recoverable, or never")
 		timeout     = fs.Duration("timeout", 60*time.Second, "time limit for reading a live cluster")
 		showVersion = fs.Bool("version", false, "print the version and exit")
+		verbose     = fs.Bool("verbose", false, "text output: show every path for every claim, not just the root causes")
 		noBuiltins  = fs.Bool("no-builtin-roles", false, "with --from, do not add Kubernetes' built-in roles (cluster-admin, admin, edit, view)")
 		k8sVersion  = fs.String("kubernetes-version", "", "the cluster's Kubernetes version, e.g. 1.35 (read from the cluster when live); before 1.35 \"get\" on pods/exec also allows exec")
 	)
@@ -88,6 +89,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.Var(&namespaces, "namespace", "only analyse claims in this namespace (repeatable)")
 	fs.Var(&namespaces, "n", "shorthand for --namespace")
 	fs.StringVar(output, "o", "text", "shorthand for --output")
+	fs.BoolVar(verbose, "v", false, "shorthand for --verbose")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: %s --serviceaccount NAMESPACE/NAME [flags]\n\n", progName)
 		fmt.Fprintf(stderr, "Shows which PersistentVolumeClaims the ServiceAccount can destroy beyond recovery.\n")
@@ -199,7 +201,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *output == "json" {
 		err = report.JSON(stdout, res)
 	} else {
-		err = report.Text(stdout, res)
+		err = report.Text(stdout, res, *verbose)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "error: writing report: %v\n", err)

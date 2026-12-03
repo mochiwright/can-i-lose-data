@@ -66,6 +66,10 @@ type Vector struct {
 	// snapshots are considered). A delete against a Retain volume is a
 	// vector that does not destroy the data.
 	Destroys bool
+	// RootCause is the number (from 1) of the entry in Result.RootCauses
+	// that this path starts from. Every path names its grants, so it is 0
+	// only if a path names none of the subject's own bindings.
+	RootCause int
 }
 
 // Finding kinds.
@@ -87,10 +91,38 @@ type Finding struct {
 	Recovery []string
 }
 
+// ObjectName is how the finding's object is written: namespace/name for a
+// claim, persistentvolume/name for a volume.
+func (f Finding) ObjectName() string {
+	if f.Kind == KindVolume {
+		return "persistentvolume/" + f.Name
+	}
+	return f.Namespace + "/" + f.Name
+}
+
+// RootCause is a binding of the analysed subject that proof paths start
+// from. Every path starts with something the subject itself is allowed to
+// do, so removing or narrowing these bindings is where a fix begins. A
+// finding counts once for each root cause that one of its paths starts
+// from, so removing a single binding does not always clear the finding.
+type RootCause struct {
+	// Grants is usually one binding; it is more when the first step needs
+	// several, such as creating a Secret and reading it back.
+	Grants        []rbac.Grant
+	Unrecoverable int
+	Recoverable   int
+	// Example is the shortest path from this root cause, preferring one
+	// that destroys data, and ExampleOf is the object it reaches.
+	Example   Vector
+	ExampleOf string
+}
+
 // Result is the whole analysis.
 type Result struct {
 	Subject  string
 	Findings []Finding
+	// RootCauses are sorted by how many findings they lead to, most first.
+	RootCauses []RootCause
 	// Reachable lists the other identities the subject can act as, in the
 	// order they were found (shortest chain first).
 	Reachable []Identity
@@ -162,6 +194,7 @@ func Run(inv *inventory.Inventory, subj rbac.Subject, opts Options) (Result, err
 		}
 		return fi.Name < fj.Name
 	})
+	res.RootCauses = rootCauses(res.Findings, c.rootBindings)
 	if a.hostAccessUnlabeled {
 		res.Notes = append(res.Notes, "Namespaces without a Pod Security level were assumed to allow hostPath pods. If an AdmissionConfiguration sets a stricter cluster-wide default, some node paths may not exist.")
 	}

@@ -44,6 +44,8 @@ type closure struct {
 	added map[string]bool // synthetic bindings already applied
 
 	ev *rbac.Evaluator
+	// rootBindings are the root subject's own bindings as they exist.
+	rootBindings []rbac.Grant
 
 	// Derived from the inventory once.
 	nsList       []string
@@ -86,6 +88,8 @@ func buildClosure(inv *inventory.Inventory, root rbac.Subject, execVerbs []strin
 		}
 		if round == 0 {
 			c.add(Identity{Subject: root})
+			// Read before bind and escalate hops change the RBAC objects.
+			c.rootBindings = c.ev.Bindings(root)
 		}
 		if c.allPowerful {
 			return c, nil

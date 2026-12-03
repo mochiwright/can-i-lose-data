@@ -20,6 +20,25 @@
     "safe": 1,
     "unrecoverable": 1
   },
+  "rootCauses": [
+    {
+      "id": 1,
+      "grants": [
+        "RoleBinding prod/coding-agent-ops -> ClusterRole ops"
+      ],
+      "unrecoverable": 1,
+      "recoverable": 1,
+      "example": {
+        "object": "prod/orders-db",
+        "kind": "delete-pvc",
+        "destroys": true,
+        "steps": [
+          "serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
+          "PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim"
+        ]
+      }
+    }
+  ],
   "findings": [
     {
       "kind": "claim",
@@ -33,7 +52,8 @@
           "steps": [
             "serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
             "PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim"
-          ]
+          ],
+          "rootCause": 1
         },
         {
           "kind": "forge-owner",
@@ -41,7 +61,8 @@
           "steps": [
             "serviceaccount prod/coding-agent can patch persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and an ownerReference to an object that does not exist makes the garbage collector delete the claim",
             "PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim"
-          ]
+          ],
+          "rootCause": 1
         },
         {
           "kind": "wipe-new-pod",
@@ -49,7 +70,8 @@
           "steps": [
             "serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
             "a new pod can mount the claim and overwrite its data, whatever the reclaim policy"
-          ]
+          ],
+          "rootCause": 1
         }
       ],
       "recovery": [
@@ -68,7 +90,8 @@
           "steps": [
             "serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
             "PV pvc-91c2 has reclaimPolicy Retain, so the disk is kept when the claim is deleted"
-          ]
+          ],
+          "rootCause": 1
         },
         {
           "kind": "forge-owner",
@@ -76,7 +99,8 @@
           "steps": [
             "serviceaccount prod/coding-agent can patch persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and an ownerReference to an object that does not exist makes the garbage collector delete the claim",
             "PV pvc-91c2 has reclaimPolicy Retain, so the disk is kept when the claim is deleted"
-          ]
+          ],
+          "rootCause": 1
         },
         {
           "kind": "wipe-new-pod",
@@ -84,7 +108,8 @@
           "steps": [
             "serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)",
             "a new pod can mount the claim and overwrite its data, whatever the reclaim policy"
-          ]
+          ],
+          "rootCause": 1
         }
       ],
       "recovery": [

@@ -1,6 +1,7 @@
 package rbac
 
 import (
+	"strings"
 	"testing"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -364,5 +365,42 @@ func TestWidenedGrantsSortAfterDirectOnes(t *testing.T) {
 	g := []Grant{{Binding: "ClusterRoleBinding a", Role: "ClusterRole x " + WidenedMarker + " y>"}, {Binding: "RoleBinding shop/z", Role: "Role shop/r"}}
 	if !g[0].Hypothetical() || g[1].Hypothetical() {
 		t.Fatal("widened roles are hypothetical, direct ones are not")
+	}
+}
+
+func TestBindingsListsEveryBindingOfTheSubject(t *testing.T) {
+	agent := ForServiceAccount("shop", "agent")
+	subjects := []rbacv1.Subject{{Kind: "ServiceAccount", Name: "agent", Namespace: "shop"}}
+	other := []rbacv1.Subject{{Kind: "ServiceAccount", Name: "other", Namespace: "shop"}}
+	crbs := []rbacv1.ClusterRoleBinding{
+		{ObjectMeta: metav1.ObjectMeta{Name: "wide"}, Subjects: subjects, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "edit"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "bad-kind"}, Subjects: subjects, RoleRef: rbacv1.RoleRef{Kind: "Role", Name: "x"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "not-mine"}, Subjects: other, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "edit"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: HypotheticalMarker + " made up>"}, Subjects: subjects, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "edit"}},
+	}
+	rbs := []rbacv1.RoleBinding{
+		{ObjectMeta: metav1.ObjectMeta{Name: "local", Namespace: "a"}, Subjects: subjects, RoleRef: rbacv1.RoleRef{Kind: "Role", Name: "missing"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "reuse", Namespace: "b"}, Subjects: subjects, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "view"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "odd", Namespace: "b"}, Subjects: subjects, RoleRef: rbacv1.RoleRef{Kind: "User", Name: "x"}},
+	}
+	e, err := NewEvaluator(nil, nil, rbs, crbs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, g := range e.Bindings(agent) {
+		got = append(got, g.String())
+	}
+	want := []string{
+		"ClusterRoleBinding wide -> ClusterRole edit",
+		"RoleBinding a/local -> Role a/missing",
+		"RoleBinding b/reuse -> ClusterRole view",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	admin := Subject{User: "root", Groups: []string{SuperuserGroup}}
+	if g := e.Bindings(admin); len(g) != 1 || g[0] != superuserGrant {
+		t.Fatalf("superuser: %v", g)
 	}
 }

@@ -27,6 +27,10 @@ mutants = [
  ("internal/analyze/analyze.go", 'if hasResource(b.ExcludedResources, claimResourceNames...) {', 'if false {', "Velero excluded resources ignored"),
  ("internal/analyze/analyze.go", 'if err == nil && s.Matches(labels.Set(claimLabels)) {', 'if err == nil {', "Velero label selector ignored"),
  ("internal/analyze/node.go", '	if p != nil && b != nil {', '	if p != nil {', "admission policy without binding counts"),
+ ("internal/analyze/rootcause.go", 'after := strings.HasPrefix(rest, ")") || strings.HasPrefix(rest, ";") || strings.HasPrefix(rest, " <")', 'after := true', "root cause matches a longer binding name"),
+ ("internal/analyze/rootcause.go", '			if !counted[key] {', '			if true {', "root cause counts paths, not findings"),
+ ("internal/analyze/rootcause.go", '			return a.Unrecoverable > b.Unrecoverable', '			return a.Unrecoverable < b.Unrecoverable', "root causes sorted least first"),
+ ("internal/analyze/analyze.go", 'rootCauses(res.Findings, c.rootBindings)', 'rootCauses(res.Findings, c.ev.Bindings(subj))', "root bindings read after widening"),
  ("internal/analyze/node.go", '		pod := c.podCreation(id, ns)\n		if pod == "" {', '		pod := ""\n		if _, g := c.allowed(id, rbac.Request{Resource: "pods", Namespace: ns}, "create"); g != nil {\n			pod = "can create pods"\n		}\n		if pod == "" {', "host access ignores controllers"),
  ("cmd/can-i-lose-data/main.go", 'return ma > major', 'return ma >= major', "version compare off by one"),
 ]
