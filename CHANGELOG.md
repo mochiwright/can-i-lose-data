@@ -4,6 +4,19 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-03
+
+The project moved to the `mochiwright` GitHub account. Old links redirect.
+
+### Changed
+
+- The Go module path is now `github.com/mochiwright/can-i-lose-data`.
+  Install with
+  `go install github.com/mochiwright/can-i-lose-data/cmd/can-i-lose-data@latest`.
+- Homebrew: `brew install mochiwright/tap/can-i-lose-data`.
+- Container image: `ghcr.io/mochiwright/can-i-lose-data`.
+- GitHub Action: `uses: mochiwright/can-i-lose-data@v0.4.0`.
+
 ## [0.3.0] - 2026-12-03
 
 Behaves like a native kubectl plugin.

@@ -5,7 +5,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/rbac"
+	"github.com/mochiwright/can-i-lose-data/internal/rbac"
 )
 
 // Paths through the node: a pod that can mount the node's filesystem can

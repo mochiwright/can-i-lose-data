@@ -9,7 +9,7 @@ import (
 
 	"k8s.io/client-go/rest"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/fakeapi"
+	"github.com/mochiwright/can-i-lose-data/internal/fakeapi"
 )
 
 func TestLoadLiveAgainstFakeServer(t *testing.T) {

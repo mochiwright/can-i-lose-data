@@ -9,7 +9,7 @@ way for crafted manifests to affect the machine running the tool.
 
 Please **do not open a public issue** for a security problem. Report it
 privately through GitHub instead:
-<https://github.com/mokshitha-y/can-i-lose-data/security/advisories/new>
+<https://github.com/mochiwright/can-i-lose-data/security/advisories/new>
 (the **Security** tab, then **Report a vulnerability**).
 
 Please include:

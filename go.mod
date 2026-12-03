@@ -1,4 +1,4 @@
-module github.com/mokshitha-y/can-i-lose-data
+module github.com/mochiwright/can-i-lose-data
 
 go 1.26.0
 

@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/inventory"
-	"github.com/mokshitha-y/can-i-lose-data/internal/rbac"
+	"github.com/mochiwright/can-i-lose-data/internal/inventory"
+	"github.com/mochiwright/can-i-lose-data/internal/rbac"
 )
 
 // capability is the question a Kubescape rule asks, as RBAC requests: a

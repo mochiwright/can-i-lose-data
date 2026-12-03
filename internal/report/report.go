@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/analyze"
+	"github.com/mochiwright/can-i-lose-data/internal/analyze"
 )
 
 // SchemaVersion is bumped when the JSON shape changes incompatibly. Version 2

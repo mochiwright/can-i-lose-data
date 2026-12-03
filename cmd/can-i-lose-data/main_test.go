@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/fakeapi"
+	"github.com/mochiwright/can-i-lose-data/internal/fakeapi"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")

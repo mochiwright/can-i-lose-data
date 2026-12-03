@@ -16,10 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/analyze"
-	"github.com/mokshitha-y/can-i-lose-data/internal/inventory"
-	"github.com/mokshitha-y/can-i-lose-data/internal/rbac"
-	"github.com/mokshitha-y/can-i-lose-data/internal/report"
+	"github.com/mochiwright/can-i-lose-data/internal/analyze"
+	"github.com/mochiwright/can-i-lose-data/internal/inventory"
+	"github.com/mochiwright/can-i-lose-data/internal/rbac"
+	"github.com/mochiwright/can-i-lose-data/internal/report"
 
 	// Lets kubeconfigs that use the OIDC auth provider work. Exec-based
 	// credentials (EKS, GKE, AKS) work without it.

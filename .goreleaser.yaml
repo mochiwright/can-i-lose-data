@@ -46,7 +46,7 @@ sboms:
 dockers_v2:
   - id: image
     images:
-      - ghcr.io/mokshitha-y/can-i-lose-data
+      - ghcr.io/mochiwright/can-i-lose-data
     tags:
       - "{{ .Tag }}"
       - "{{ if not .Prerelease }}latest{{ end }}"
@@ -58,7 +58,7 @@ dockers_v2:
       org.opencontainers.image.title: "{{ .ProjectName }}"
       org.opencontainers.image.description: Find Kubernetes credentials that can destroy data beyond recovery
       org.opencontainers.image.source: "{{ .GitURL }}"
-      org.opencontainers.image.url: https://github.com/mokshitha-y/can-i-lose-data
+      org.opencontainers.image.url: https://github.com/mochiwright/can-i-lose-data
       org.opencontainers.image.version: "{{ .Tag }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.created: "{{ .CommitDate }}"
@@ -69,6 +69,6 @@ changelog:
 
 release:
   github:
-    owner: mokshitha-y
+    owner: mochiwright
     name: can-i-lose-data
   # Notes come from CHANGELOG.md (--release-notes in release.yml).

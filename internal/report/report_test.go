@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/analyze"
+	"github.com/mochiwright/can-i-lose-data/internal/analyze"
 )
 
 func TestEmptyResult(t *testing.T) {

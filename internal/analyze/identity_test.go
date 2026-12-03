@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/inventory"
+	"github.com/mochiwright/can-i-lose-data/internal/inventory"
 )
 
 // The target in these tests is claim shop/data (reclaimPolicy Delete, no

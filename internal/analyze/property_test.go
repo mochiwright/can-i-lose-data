@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/rbac"
+	"github.com/mochiwright/can-i-lose-data/internal/rbac"
 )
 
 // Property tests: instead of fixed examples, generate many random RBAC

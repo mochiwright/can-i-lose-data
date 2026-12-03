@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mokshitha-y/can-i-lose-data/internal/inventory"
-	"github.com/mokshitha-y/can-i-lose-data/internal/rbac"
+	"github.com/mochiwright/can-i-lose-data/internal/inventory"
+	"github.com/mochiwright/can-i-lose-data/internal/rbac"
 )
 
 var agent = rbac.ForServiceAccount("shop", "agent")

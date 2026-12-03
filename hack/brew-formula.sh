@@ -10,7 +10,7 @@ tag=${1:?usage: brew-formula.sh TAG CHECKSUMS_FILE}
 sums=${2:?usage: brew-formula.sh TAG CHECKSUMS_FILE}
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must look like v1.2.3, got $tag" >&2; exit 1; }
 
-base="https://github.com/mokshitha-y/can-i-lose-data/releases/download/$tag"
+base="https://github.com/mochiwright/can-i-lose-data/releases/download/$tag"
 sha() {
   local file="can-i-lose-data_${tag}_$1.tar.gz" line
   line=$(grep " ${file}\$" "$sums") || { echo "$file is not in $sums" >&2; exit 1; }
@@ -20,7 +20,7 @@ sha() {
 cat <<RUBY
 class CanILoseData < Formula
   desc "Find Kubernetes credentials that can destroy data beyond recovery"
-  homepage "https://github.com/mokshitha-y/can-i-lose-data"
+  homepage "https://github.com/mochiwright/can-i-lose-data"
   license "Apache-2.0"
 
   on_macos do

@@ -1,10 +1,10 @@
 # can-i-lose-data
 
-[![ci](https://github.com/mokshitha-y/can-i-lose-data/actions/workflows/ci.yml/badge.svg)](https://github.com/mokshitha-y/can-i-lose-data/actions/workflows/ci.yml)
-[![Go version](https://img.shields.io/github/go-mod/go-version/mokshitha-y/can-i-lose-data)](go.mod)
+[![ci](https://github.com/mochiwright/can-i-lose-data/actions/workflows/ci.yml/badge.svg)](https://github.com/mochiwright/can-i-lose-data/actions/workflows/ci.yml)
+[![Go version](https://img.shields.io/github/go-mod/go-version/mochiwright/can-i-lose-data)](go.mod)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/mokshitha-y/can-i-lose-data)](https://github.com/mokshitha-y/can-i-lose-data/releases/latest)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mokshitha-y/can-i-lose-data/badge)](https://scorecard.dev/viewer/?uri=github.com/mokshitha-y/can-i-lose-data)
+[![Latest release](https://img.shields.io/github/v/release/mochiwright/can-i-lose-data)](https://github.com/mochiwright/can-i-lose-data/releases/latest)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mochiwright/can-i-lose-data/badge)](https://scorecard.dev/viewer/?uri=github.com/mochiwright/can-i-lose-data)
 
 **Can this Kubernetes credential destroy data that you cannot get back?**
 
@@ -25,8 +25,8 @@ answers the question that matters.
 No cluster needed: the repository ships an example of a real incident pattern.
 
 ```sh
-brew install mokshitha-y/tap/can-i-lose-data
-git clone --depth 1 https://github.com/mokshitha-y/can-i-lose-data && cd can-i-lose-data
+brew install mochiwright/tap/can-i-lose-data
+git clone --depth 1 https://github.com/mochiwright/can-i-lose-data && cd can-i-lose-data
 can-i-lose-data --from examples/agent-incident --serviceaccount prod/coding-agent
 ```
 
@@ -92,10 +92,10 @@ Summary: 0 unrecoverable, 0 recoverable, 3 safe (of 3 claims)
 
 | Method | Command |
 |---|---|
-| Homebrew (macOS, Linux) | `brew install mokshitha-y/tap/can-i-lose-data` |
-| Container image | `docker run --rm -v ~/.kube:/home/nonroot/.kube:ro ghcr.io/mokshitha-y/can-i-lose-data --serviceaccount prod/coding-agent` |
-| Go 1.26+ | `go install github.com/mokshitha-y/can-i-lose-data/cmd/can-i-lose-data@latest` |
-| Binaries | Linux, macOS and Windows on the [releases page](https://github.com/mokshitha-y/can-i-lose-data/releases) |
+| Homebrew (macOS, Linux) | `brew install mochiwright/tap/can-i-lose-data` |
+| Container image | `docker run --rm -v ~/.kube:/home/nonroot/.kube:ro ghcr.io/mochiwright/can-i-lose-data --serviceaccount prod/coding-agent` |
+| Go 1.26+ | `go install github.com/mochiwright/can-i-lose-data/cmd/can-i-lose-data@latest` |
+| Binaries | Linux, macOS and Windows on the [releases page](https://github.com/mochiwright/can-i-lose-data/releases) |
 
 **As a kubectl plugin.** Homebrew also installs `kubectl-can_i_lose_data`,
 so `kubectl can-i-lose-data --serviceaccount prod/coding-agent` works. With
@@ -106,8 +106,8 @@ your `PATH`.
 provenance, made in GitHub Actions from this repository:
 
 ```sh
-gh attestation verify can-i-lose-data_v0.3.0_linux_amd64.tar.gz --repo mokshitha-y/can-i-lose-data
-gh attestation verify oci://ghcr.io/mokshitha-y/can-i-lose-data:v0.3.0 --repo mokshitha-y/can-i-lose-data
+gh attestation verify can-i-lose-data_v0.4.0_linux_amd64.tar.gz --repo mochiwright/can-i-lose-data
+gh attestation verify oci://ghcr.io/mochiwright/can-i-lose-data:v0.4.0 --repo mochiwright/can-i-lose-data
 ```
 
 Each archive also has an SPDX SBOM next to it on the release page.
@@ -132,7 +132,7 @@ when a claim can be made unrecoverable, and the report appears in the job
 summary.
 
 ```yaml
-- uses: mokshitha-y/can-i-lose-data@v0.3.0
+- uses: mochiwright/can-i-lose-data@v0.4.0
   with:
     serviceaccount: ai-agents/coding-agent
     from: deploy/        # manifests; leave out to read the cluster in KUBECONFIG

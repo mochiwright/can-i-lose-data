@@ -72,7 +72,7 @@ jobs:
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
 
-  # Updates the formula in mokshitha-y/homebrew-tap. Needs a fine-grained
+  # Updates the formula in mochiwright/homebrew-tap. Needs a fine-grained
   # token with write access to that repository only, saved as the
   # HOMEBREW_TAP_TOKEN secret; without it this job is skipped.
   homebrew:
@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "$GITHUB_REF_NAME" --pattern checksums.txt --dir "$RUNNER_TEMP"
-          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/mokshitha-y/homebrew-tap.git" "$RUNNER_TEMP/tap"
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/mochiwright/homebrew-tap.git" "$RUNNER_TEMP/tap"
           mkdir -p "$RUNNER_TEMP/tap/Formula"
           hack/brew-formula.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt" > "$RUNNER_TEMP/tap/Formula/can-i-lose-data.rb"
           cd "$RUNNER_TEMP/tap"
