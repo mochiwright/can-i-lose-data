@@ -54,6 +54,16 @@ func TestGoldenText(t *testing.T) {
 	golden(t, "coding-agent.txt", out)
 }
 
+func TestGoldenVerbose(t *testing.T) {
+	for _, flag := range []string{"--verbose", "-v"} {
+		code, out, errOut := runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent", flag)
+		if code != exitFindings {
+			t.Fatalf("%s: exit %d, stderr %s", flag, code, errOut)
+		}
+		golden(t, "coding-agent-verbose.txt", out)
+	}
+}
+
 func TestGoldenJSON(t *testing.T) {
 	code, out, errOut := runCLI(t, "--from", example, "--serviceaccount", "prod/coding-agent", "--output", "json")
 	if code != exitFindings {

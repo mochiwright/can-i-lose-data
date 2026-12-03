@@ -4,6 +4,30 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-03
+
+On a real cluster, hundreds of findings often come from one or two bindings,
+and the report did not say so. It now starts from those bindings.
+
+### Added
+
+- **Root causes.** Every proof path starts with something the analysed
+  credential is allowed to do itself. The report groups findings by the
+  credential's own bindings that their paths start from, with how many
+  claims each one leads to and its shortest example path. Bindings the
+  credential would create, and roles it would widen, are traced back to the
+  existing binding that allows it.
+- `--verbose` (`-v`) prints every path for every claim, as the text report
+  did before.
+- JSON: a `rootCauses` list, and a `rootCause` id on every path of an unsafe
+  finding. These are new fields, so `schemaVersion` stays 2.
+
+### Changed
+
+- The default text report is shorter: the root causes, then one line per
+  unsafe claim or volume with the root causes it comes from, and the other
+  identities as one line of names. Use `--verbose` for the previous detail.
+
 ## [0.4.0] - 2026-12-03
 
 The project moved to the `mochiwright` GitHub account. Old links redirect.
@@ -99,4 +123,4 @@ First release.
   differential test against Kubescape's RBAC rule tests, 100% statement
   coverage, and an end-to-end test against a real API server.
 
-[0.1.0]: https://github.com/mokshitha-y/can-i-lose-data/releases/tag/v0.1.0
+[0.1.0]: https://github.com/mochiwright/can-i-lose-data/releases/tag/v0.1.0

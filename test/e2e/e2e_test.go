@@ -223,7 +223,7 @@ spec:
 	}
 
 	var out bytes.Buffer
-	cli := exec.Command("go", "run", "../../cmd/can-i-lose-data", "--serviceaccount", "e2e-shop/agent", "--namespace", "e2e-shop")
+	cli := exec.Command("go", "run", "../../cmd/can-i-lose-data", "--serviceaccount", "e2e-shop/agent", "--namespace", "e2e-shop", "--verbose")
 	cli.Stdout, cli.Stderr = &out, &out
 	err := cli.Run()
 	exitErr, ok := err.(*exec.ExitError)

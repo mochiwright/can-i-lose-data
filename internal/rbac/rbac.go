@@ -238,7 +238,7 @@ func (e *Evaluator) Allowed(subj Subject, req Request) []Grant {
 	}
 	// Members of system:masters are authorized before RBAC runs.
 	if slices.Contains(subj.Groups, SuperuserGroup) {
-		return []Grant{{Binding: "group " + SuperuserGroup, Role: "superuser, RBAC does not apply"}}
+		return []Grant{superuserGrant}
 	}
 	var grants []Grant
 	sb := e.bindingsFor(subj)
@@ -285,6 +285,43 @@ func (e *Evaluator) Allowed(subj Subject, req Request) []Grant {
 		return grants[i].String() < grants[j].String()
 	})
 	return grants
+}
+
+// superuserGrant is what members of system:masters are allowed by.
+var superuserGrant = Grant{Binding: "group " + SuperuserGroup, Role: "superuser, RBAC does not apply"}
+
+// Bindings returns a grant for every existing binding that names subj,
+// whether or not it allows anything, sorted. Bindings that would first have
+// to be created are left out. Members of system:masters get the superuser
+// grant that Allowed reports for them.
+func (e *Evaluator) Bindings(subj Subject) []Grant {
+	if slices.Contains(subj.Groups, SuperuserGroup) {
+		return []Grant{superuserGrant}
+	}
+	var out []Grant
+	sb := e.bindingsFor(subj)
+	for _, crb := range sb.crbs {
+		if crb.RoleRef.Kind == "ClusterRole" {
+			out = append(out, Grant{Binding: "ClusterRoleBinding " + crb.Name, Role: "ClusterRole " + crb.RoleRef.Name})
+		}
+	}
+	for ns, rbs := range sb.rbs {
+		for _, rb := range rbs {
+			var role string
+			switch rb.RoleRef.Kind {
+			case "ClusterRole":
+				role = "ClusterRole " + rb.RoleRef.Name
+			case "Role":
+				role = "Role " + ns + "/" + rb.RoleRef.Name
+			default:
+				continue
+			}
+			out = append(out, Grant{Binding: "RoleBinding " + ns + "/" + rb.Name, Role: role})
+		}
+	}
+	out = slices.DeleteFunc(out, Grant.Hypothetical)
+	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
+	return out
 }
 
 // AllowedAny is Allowed for several verbs at once (for example delete and
