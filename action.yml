@@ -1,0 +1,130 @@
+name: can-i-lose-data
+description: Fail the build when a Kubernetes credential can destroy data beyond recovery
+author: mokshitha-y
+branding:
+  icon: shield
+  color: red
+
+inputs:
+  serviceaccount:
+    description: "The ServiceAccount to analyse, as NAMESPACE/NAME"
+    required: true
+  from:
+    description: "Manifest files or directories to read instead of a cluster, one per line. Leave empty to read the cluster in KUBECONFIG"
+    required: false
+    default: ""
+  namespace:
+    description: "Only analyse claims in these namespaces, one per line"
+    required: false
+    default: ""
+  fail-on:
+    description: "When to fail the step: unrecoverable, recoverable or never"
+    required: false
+    default: unrecoverable
+  output:
+    description: "Report format, text or json"
+    required: false
+    default: text
+  kubernetes-version:
+    description: "The cluster's Kubernetes version, e.g. 1.35 (read from the cluster when live)"
+    required: false
+    default: ""
+  version:
+    description: "Release of can-i-lose-data to run, e.g. v0.2.0. Defaults to the release this action is pinned to, or the latest release"
+    required: false
+    default: ""
+  args:
+    description: "Extra command-line flags, passed as they are"
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "0 no findings at or above fail-on, 1 findings, 2 usage or input error"
+    value: ${{ steps.run.outputs.exit-code }}
+  report:
+    description: "Path of the file that holds the report"
+    value: ${{ steps.run.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install can-i-lose-data
+      id: install
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        set -euo pipefail
+        version="$INPUT_VERSION"
+        if [ -z "$version" ] && [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          version="$ACTION_REF"
+        fi
+        if [ -z "$version" ] || [ "$version" = latest ]; then
+          version=$(gh release view --repo mokshitha-y/can-i-lose-data --json tagName --jq .tagName)
+        fi
+        case "$RUNNER_OS" in
+          Linux) os=linux ;; macOS) os=darwin ;; Windows) os=windows ;;
+          *) echo "::error::unsupported runner OS $RUNNER_OS"; exit 1 ;;
+        esac
+        case "$RUNNER_ARCH" in
+          X64) arch=amd64 ;; ARM64) arch=arm64 ;;
+          *) echo "::error::unsupported runner architecture $RUNNER_ARCH"; exit 1 ;;
+        esac
+        ext=tar.gz; bin=can-i-lose-data
+        if [ "$os" = windows ]; then ext=zip; bin=can-i-lose-data.exe; fi
+        archive="can-i-lose-data_${version}_${os}_${arch}.${ext}"
+        dir="$RUNNER_TEMP/can-i-lose-data-$version"
+        mkdir -p "$dir"
+        gh release download "$version" --repo mokshitha-y/can-i-lose-data \
+          --pattern "$archive" --pattern checksums.txt --dir "$dir" --clobber
+        cd "$dir"
+        line=$(grep " $archive\$" checksums.txt) || { echo "::error::$archive is not in checksums.txt"; exit 1; }
+        want=${line%% *}
+        if command -v sha256sum >/dev/null; then got=$(sha256sum "$archive"); else got=$(shasum -a 256 "$archive"); fi
+        got=${got%% *}
+        if [ "$want" != "$got" ]; then echo "::error::checksum mismatch for $archive"; exit 1; fi
+        if [ "$ext" = zip ]; then unzip -oq "$archive"; else tar -xzf "$archive"; fi
+        # v0.1.0 archives hold a folder; later ones hold the files directly.
+        path=$(find "$dir" -name "$bin" -type f | head -1)
+        if [ -z "$path" ]; then echo "::error::$bin not found in $archive"; exit 1; fi
+        echo "path=$path" >> "$GITHUB_OUTPUT"
+        echo "Installed can-i-lose-data $version ($os/$arch)"
+
+    - name: Run can-i-lose-data
+      id: run
+      shell: bash
+      env:
+        BIN: ${{ steps.install.outputs.path }}
+        INPUT_SERVICEACCOUNT: ${{ inputs.serviceaccount }}
+        INPUT_FROM: ${{ inputs.from }}
+        INPUT_NAMESPACE: ${{ inputs.namespace }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_K8S_VERSION: ${{ inputs.kubernetes-version }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        set -uo pipefail
+        if [ ! -f "$BIN" ]; then echo "::error::can-i-lose-data is not installed"; exit 2; fi
+        args=(--serviceaccount "$INPUT_SERVICEACCOUNT" --fail-on "$INPUT_FAIL_ON" --output "$INPUT_OUTPUT")
+        while IFS= read -r p; do [ -n "$p" ] && args+=(--from "$p"); done <<< "$INPUT_FROM"
+        while IFS= read -r n; do [ -n "$n" ] && args+=(--namespace "$n"); done <<< "$INPUT_NAMESPACE"
+        [ -n "$INPUT_K8S_VERSION" ] && args+=(--kubernetes-version "$INPUT_K8S_VERSION")
+        # Extra flags are split on spaces, like a shell would without quotes.
+        [ -n "$INPUT_ARGS" ] && read -r -a extra <<< "$INPUT_ARGS" && args+=("${extra[@]}")
+        report="$RUNNER_TEMP/can-i-lose-data-report.$([ "$INPUT_OUTPUT" = json ] && echo json || echo txt)"
+        "$BIN" "${args[@]}" > "$report"
+        code=$?
+        cat "$report"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        {
+          echo "### can-i-lose-data: \`$INPUT_SERVICEACCOUNT\`"
+          echo
+          echo '```'
+          cat "$report"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        exit $code

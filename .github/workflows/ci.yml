@@ -12,8 +12,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
           check-latest: true
@@ -33,20 +35,24 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
           check-latest: true
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: latest
 
   vuln:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
           check-latest: true
@@ -56,15 +62,59 @@ jobs:
     runs-on: ubuntu-latest
     needs: test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
           check-latest: true
-      - uses: helm/kind-action@v1
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: can-i-lose-data-e2e
       - name: e2e against a real API server
         env:
           E2E_REQUIRED: "1"
         run: KUBECONFIG="$HOME/.kube/config" go test -tags e2e -count=1 -v ./test/e2e
+
+  # The GitHub Action in action.yml, on every runner OS, against the example
+  # manifests: it must report the unrecoverable claim and fail the step.
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: unsafe credential fails the step
+        id: unsafe
+        uses: ./
+        continue-on-error: true
+        with:
+          serviceaccount: prod/coding-agent
+          from: examples/agent-incident
+      - name: read-only credential passes
+        id: safe
+        uses: ./
+        with:
+          serviceaccount: prod/readonly-agent
+          from: examples/agent-incident
+          output: json
+      - name: check results
+        shell: bash
+        env:
+          UNSAFE_OUTCOME: ${{ steps.unsafe.outcome }}
+          UNSAFE_CODE: ${{ steps.unsafe.outputs.exit-code }}
+          UNSAFE_REPORT: ${{ steps.unsafe.outputs.report }}
+          SAFE_CODE: ${{ steps.safe.outputs.exit-code }}
+          SAFE_REPORT: ${{ steps.safe.outputs.report }}
+        run: |
+          set -eux
+          test "$UNSAFE_OUTCOME" = failure
+          test "$UNSAFE_CODE" = 1
+          grep -q 'UNRECOVERABLE  prod/orders-db' "$UNSAFE_REPORT"
+          test "$SAFE_CODE" = 0
+          grep -q '"schemaVersion"' "$SAFE_REPORT"
