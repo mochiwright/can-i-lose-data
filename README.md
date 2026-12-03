@@ -46,8 +46,14 @@ pattern. A "coding agent" was given a broad `ops` role in `prod`:
 $ can-i-lose-data --from examples/agent-incident --serviceaccount prod/coding-agent
 can-i-lose-data: serviceaccount prod/coding-agent
 
+Can also act as 2 other identities:
+  - serviceaccount prod/default, via: serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and such a pod can run as serviceaccount prod/default
+  - serviceaccount prod/readonly-agent, via: serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and such a pod can run as serviceaccount prod/readonly-agent
+
 UNRECOVERABLE  prod/orders-db
   * serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
+    -> PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim
+  * serviceaccount prod/coding-agent can patch persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and an ownerReference to an object that does not exist makes the garbage collector delete the claim
     -> PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim
   * serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
     -> a new pod can mount the claim and overwrite its data, whatever the reclaim policy
@@ -56,17 +62,27 @@ UNRECOVERABLE  prod/orders-db
 RECOVERABLE    prod/uploads
   * serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
     -> PV pvc-91c2 has reclaimPolicy Retain, so the disk is kept when the claim is deleted
+  * serviceaccount prod/coding-agent can patch persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), and an ownerReference to an object that does not exist makes the garbage collector delete the claim
+    -> PV pvc-91c2 has reclaimPolicy Retain, so the disk is kept when the claim is deleted
   * serviceaccount prod/coding-agent can create pods in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops)
     -> a new pod can mount the claim and overwrite its data, whatever the reclaim policy
   protected: VolumeSnapshot uploads-weekly is ready and its content snapcontent-uploads-weekly has deletionPolicy Retain
 
 Summary: 1 unrecoverable, 1 recoverable, 1 safe (of 3 claims)
+
+Notes:
+  - The Kubernetes version is unknown, so "get" on pods/exec and pods/attach is counted as allowing exec, as it does before 1.35. Set --kubernetes-version to be exact.
+  - Only the RBAC authorizer is modelled. Admission policies, webhooks or finalizers that block deletes are not.
+  - Only built-in pod controllers are checked. Operators or custom resources that create pods from a spec the subject can edit are not.
+  - Snapshots are trusted as backups. If your CSI driver stores snapshots on the same disk as the volume, they are not real backups.
 ```
 
 The same cluster with a read-only agent:
 
 ```console
 $ can-i-lose-data --from examples/agent-incident --serviceaccount prod/readonly-agent
+can-i-lose-data: serviceaccount prod/readonly-agent
+
 Summary: 0 unrecoverable, 0 recoverable, 3 safe (of 3 claims)
 ```
 
