@@ -1,17 +1,22 @@
+# Monthly, with each ecosystem's updates grouped into one pull request.
+# Security updates still arrive as soon as an advisory is published.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
-      kubernetes:
-        patterns: ["k8s.io/*", "sigs.k8s.io/*"]
+      go-dependencies:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
