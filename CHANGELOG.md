@@ -4,6 +4,17 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-03
+
+Behaves like a native kubectl plugin.
+
+### Added
+
+- `-n` and `-o` as kubectl-style shorthands for `--namespace` and
+  `--output`.
+- When run as `kubectl can-i-lose-data`, the help text shows that name.
+- Kubeconfigs that use the OIDC auth provider now work.
+
 ## [0.2.1] - 2026-12-03
 
 Supply-chain and security-process improvements. The analysis and the
