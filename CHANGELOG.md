@@ -4,6 +4,23 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-03
+
+Supply-chain and security-process improvements. The analysis and the
+binaries' behaviour are unchanged.
+
+### Added
+
+- Each release carries its signed SLSA provenance as
+  `can-i-lose-data_<version>.intoto.jsonl`, which can be verified offline
+  with `gh attestation verify --bundle`.
+- CodeQL code scanning on every change and weekly.
+
+### Changed
+
+- The security policy links the private reporting form and describes the
+  response timeline, disclosure process and scope.
+
 ## [0.2.0] - 2026-12-03
 
 Easier to install and to run in CI. The analysis is unchanged.

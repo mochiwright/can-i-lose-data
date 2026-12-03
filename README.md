@@ -106,8 +106,8 @@ your `PATH`.
 provenance, made in GitHub Actions from this repository:
 
 ```sh
-gh attestation verify can-i-lose-data_v0.2.0_linux_amd64.tar.gz --repo mokshitha-y/can-i-lose-data
-gh attestation verify oci://ghcr.io/mokshitha-y/can-i-lose-data:v0.2.0 --repo mokshitha-y/can-i-lose-data
+gh attestation verify can-i-lose-data_v0.2.1_linux_amd64.tar.gz --repo mokshitha-y/can-i-lose-data
+gh attestation verify oci://ghcr.io/mokshitha-y/can-i-lose-data:v0.2.1 --repo mokshitha-y/can-i-lose-data
 ```
 
 Each archive also has an SPDX SBOM next to it on the release page.
@@ -132,7 +132,7 @@ when a claim can be made unrecoverable, and the report appears in the job
 summary.
 
 ```yaml
-- uses: mokshitha-y/can-i-lose-data@v0.2.0
+- uses: mokshitha-y/can-i-lose-data@v0.2.1
   with:
     serviceaccount: ai-agents/coding-agent
     from: deploy/        # manifests; leave out to read the cluster in KUBECONFIG
