@@ -43,6 +43,17 @@ CI runs formatting, `go vet`, the tests with the race detector, coverage,
 short fuzzing, `golangci-lint`, `govulncheck`, and the end-to-end test that
 compares every RBAC answer with a real API server.
 
+## Releases
+
+1. Add a `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`; it becomes the
+   release notes.
+2. Run `make release-check` to build every archive locally.
+3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+The release workflow then tests again and publishes the archives, checksums,
+SBOMs, the container image and signed build provenance, updates the
+Homebrew tap and opens a pull request to the Krew index.
+
 ## Commit messages
 
 Use the imperative mood and explain *why* in the body, for example
