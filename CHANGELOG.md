@@ -4,13 +4,19 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.1] - 2026-12-04
 
 ### Fixed
 
 - The Krew manifest template was indented so that krew-release-bot could
   not parse it, so new releases were not proposed to the Krew index. CI now
   renders the template the way the bot does and checks the result.
+
+### Changed
+
+- Kubernetes client libraries updated to v0.37.3, the same Kubernetes
+  version the built-in roles are taken from.
+- The demo recording shows the root-cause report.
 
 ## [0.5.0] - 2026-12-03
 
