@@ -141,8 +141,13 @@ func (inv *Inventory) addObject(u *unstructured.Unstructured) error {
 	if u.GetName() == "" {
 		return fmt.Errorf("%s has no metadata.name", gvk.Kind)
 	}
-	if isNamespaced(gvk.GroupKind()) && u.GetNamespace() == "" {
-		u.SetNamespace(corev1.NamespaceDefault) // same default kubectl applies
+	if u.GetNamespace() == "" {
+		// A custom resource may be cluster-scoped, which the manifest alone
+		// does not say, so its owners are also kept as cluster-scoped.
+		inv.RecordOwners(gvk.Group, gvk.Kind, "", u.GetName(), u.GetOwnerReferences())
+		if isNamespaced(gvk.GroupKind()) {
+			u.SetNamespace(corev1.NamespaceDefault) // same default kubectl applies
+		}
 	}
 	// Owners are kept for every kind, including custom resources, so that
 	// owner chains through operators can be followed.
@@ -196,6 +201,8 @@ func (inv *Inventory) Add(u *unstructured.Unstructured) error {
 		return appendTyped(u, &inv.RoleBindings)
 	case schema.GroupKind{Group: rbacv1.GroupName, Kind: "ClusterRoleBinding"}:
 		return appendTyped(u, &inv.ClusterRoleBindings)
+	case schema.GroupKind{Group: CRDGroup, Kind: "CustomResourceDefinition"}:
+		inv.AddCRD(CRDFromUnstructured(u))
 	case schema.GroupKind{Group: SnapshotGroup, Kind: "VolumeSnapshot"}:
 		inv.Snapshots = append(inv.Snapshots, SnapshotFromUnstructured(u))
 	case schema.GroupKind{Group: SnapshotGroup, Kind: "VolumeSnapshotContent"}:

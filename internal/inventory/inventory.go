@@ -7,6 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // Snapshot is the part of a snapshot.storage.k8s.io VolumeSnapshot that
@@ -90,6 +91,19 @@ type TokenSecret struct {
 	ServiceAccount string
 }
 
+// CRDGroup is the API group of CustomResourceDefinitions.
+const CRDGroup = "apiextensions.k8s.io"
+
+// CRD is the part of a CustomResourceDefinition that matters here: which
+// resource serves a kind, and whether its objects are namespaced.
+type CRD struct {
+	Name       string // <plural>.<group>
+	Group      string
+	Kind       string
+	Plural     string
+	Namespaced bool
+}
+
 // Inventory is everything the analysis reads. Maps are keyed by name for
 // cluster-scoped kinds and slices are used for namespaced kinds.
 type Inventory struct {
@@ -119,6 +133,9 @@ type Inventory struct {
 	VeleroBackups   []VeleroBackup
 	VeleroLocations []VeleroLocation
 
+	// CRDs maps "group/Kind" to the custom resource definition serving it.
+	CRDs map[string]CRD
+
 	// owners maps "group/Kind/namespace/name" to the object's
 	// ownerReferences, for every object read, so owner chains can be
 	// followed.
@@ -135,6 +152,7 @@ func New() *Inventory {
 	return &Inventory{
 		PVs:      map[string]corev1.PersistentVolume{},
 		Contents: map[string]SnapshotContent{},
+		CRDs:     map[string]CRD{},
 		owners:   map[string][]metav1.OwnerReference{},
 	}
 }
@@ -154,4 +172,27 @@ func (inv *Inventory) OwnersOf(group, kind, namespace, name string) []metav1.Own
 		return refs
 	}
 	return inv.owners[group+"/"+kind+"//"+name]
+}
+
+// CRDFromUnstructured reads a CustomResourceDefinition.
+func CRDFromUnstructured(u *unstructured.Unstructured) CRD {
+	group, _, _ := unstructured.NestedString(u.Object, "spec", "group")
+	kind, _, _ := unstructured.NestedString(u.Object, "spec", "names", "kind")
+	plural, _, _ := unstructured.NestedString(u.Object, "spec", "names", "plural")
+	scope, _, _ := unstructured.NestedString(u.Object, "spec", "scope")
+	return CRD{Name: u.GetName(), Group: group, Kind: kind, Plural: plural, Namespaced: scope != "Cluster"}
+}
+
+// AddCRD records a CustomResourceDefinition. One without a kind or plural
+// cannot serve objects and is ignored.
+func (inv *Inventory) AddCRD(c CRD) {
+	if c.Kind != "" && c.Plural != "" {
+		inv.CRDs[c.Group+"/"+c.Kind] = c
+	}
+}
+
+// CRDFor returns the definition that serves group/kind, if it is known.
+func (inv *Inventory) CRDFor(group, kind string) (CRD, bool) {
+	c, ok := inv.CRDs[group+"/"+kind]
+	return c, ok
 }

@@ -284,15 +284,7 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 	ownedBy := map[string]bool{}
 	for _, o := range a.ownerChain(pvc.Namespace, pvc.OwnerReferences) {
 		ownedBy[o.group+"/"+o.kind+"/"+o.name] = true
-		resource, guessed := resourceFor(o.group, o.kind)
-		id, verb, g, ok := a.can(rbac.Request{Group: o.group, Resource: resource, Namespace: pvc.Namespace, Name: o.name}, "delete")
-		if !ok {
-			continue
-		}
-		kind := "delete-owner"
-		if o.group == "apps" && o.kind == "StatefulSet" && len(o.via) == 0 {
-			kind = "delete-statefulset"
-		}
+		resource, ns, guessed := a.ownerResource(o, pvc.Namespace)
 		note := ""
 		if guessed {
 			note = " (resource name guessed from the kind)"
@@ -301,9 +293,34 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 		if len(o.via) > 0 {
 			owns = fmt.Sprintf("%s %s owns the claim through %s", o.kind, o.name, strings.Join(o.via, " -> "))
 		}
-		deletions = append(deletions, deletion{kind, steps(id,
-			fmt.Sprintf("%s can %s %s in %s (%s)%s, and %s, so deleting it garbage-collects the claim",
-				id.Subject, verb, resource, pvc.Namespace, g[0], note, owns))})
+		req := rbac.Request{Group: o.group, Resource: resource, Namespace: ns, Name: o.name}
+		if id, verb, g, ok := a.can(req, "delete"); ok {
+			kind := "delete-owner"
+			if o.group == "apps" && o.kind == "StatefulSet" && len(o.via) == 0 {
+				kind = "delete-statefulset"
+			}
+			deletions = append(deletions, deletion{kind, steps(id,
+				fmt.Sprintf("%s can %s %s%s (%s)%s, and %s, so deleting it garbage-collects the claim",
+					id.Subject, verb, resource, inNamespace(ns), g[0], note, owns))})
+		}
+		// An owner whose own ownerReferences point only at an object that
+		// does not exist is deleted by the garbage collector, so changing
+		// the owner is as good as deleting it.
+		if id, verb, g, ok := a.can(req, modifyVerbs...); ok {
+			deletions = append(deletions, deletion{"forge-owner", steps(id,
+				fmt.Sprintf("%s can %s %s%s (%s)%s, and %s; replacing its ownerReferences with one to an object that does not exist makes the garbage collector delete it, and the claim with it",
+					id.Subject, verb, resource, inNamespace(ns), g[0], note, owns))})
+		}
+		// Deleting a CustomResourceDefinition deletes every object of its
+		// kind, and the garbage collector then deletes what they own.
+		if _, builtin := builtinGroups[o.group]; !builtin {
+			crd := resource + "." + o.group
+			if id, verb, g, ok := a.can(rbac.Request{Group: inventory.CRDGroup, Resource: "customresourcedefinitions", Name: crd}, deleteVerbs...); ok {
+				deletions = append(deletions, deletion{"delete-crd", steps(id,
+					fmt.Sprintf("%s can %s customresourcedefinitions (%s)%s, and deleting CRD %s deletes every %s, including %s, which owns the claim%s",
+						id.Subject, verb, g[0], note, crd, o.kind, o.name, throughVia(o.via)))})
+			}
+		}
 	}
 	// Adding an ownerReference to an object that does not exist makes the
 	// garbage collector delete the claim as an orphan.
@@ -320,6 +337,11 @@ func (a *analyzer) claim(pvc corev1.PersistentVolumeClaim) Finding {
 			if id, verb, g, ok := a.can(rbac.Request{Group: "apps", Resource: "statefulsets", Namespace: sts.Namespace, Name: sts.Name}, "delete"); ok {
 				deletions = append(deletions, deletion{"delete-statefulset", steps(id,
 					fmt.Sprintf("%s can %s statefulsets in %s (%s), and StatefulSet %s deletes its claims (whenDeleted: Delete)",
+						id.Subject, verb, sts.Namespace, g[0], sts.Name))})
+			}
+			if id, verb, g, ok := a.can(rbac.Request{Group: "apps", Resource: "statefulsets", Namespace: sts.Namespace, Name: sts.Name}, modifyVerbs...); ok {
+				deletions = append(deletions, deletion{"forge-owner", steps(id,
+					fmt.Sprintf("%s can %s statefulsets in %s (%s), and StatefulSet %s deletes its claims (whenDeleted: Delete); replacing its ownerReferences with one to an object that does not exist makes the garbage collector delete it",
 						id.Subject, verb, sts.Namespace, g[0], sts.Name))})
 			}
 		}
@@ -657,6 +679,47 @@ func (a *analyzer) ownerChain(ns string, refs []metav1.OwnerReference) []owner {
 		queue = nextQueue
 	}
 	return out
+}
+
+// builtinGroups are the API groups the API server serves itself, so their
+// kinds are never custom resources.
+var builtinGroups = map[string]struct{}{
+	"": {}, "apps": {}, "batch": {}, "autoscaling": {}, "policy": {},
+	"networking.k8s.io": {}, "rbac.authorization.k8s.io": {}, "storage.k8s.io": {},
+	"admissionregistration.k8s.io": {}, "apiextensions.k8s.io": {}, "apiregistration.k8s.io": {},
+	"certificates.k8s.io": {}, "coordination.k8s.io": {}, "discovery.k8s.io": {}, "events.k8s.io": {},
+	"flowcontrol.apiserver.k8s.io": {}, "node.k8s.io": {}, "scheduling.k8s.io": {}, "resource.k8s.io": {},
+	"storagemigration.k8s.io": {}, "internal.apiserver.k8s.io": {},
+}
+
+// ownerResource returns the API resource of an owner and the namespace to
+// check permissions in, from its CustomResourceDefinition when the input
+// has it: then a cluster-scoped owner is checked cluster-wide. Otherwise the
+// resource name is guessed from the kind and the owner is assumed to be in
+// the claim's namespace.
+func (a *analyzer) ownerResource(o owner, ns string) (resource, namespace string, guessed bool) {
+	if c, ok := a.inv.CRDFor(o.group, o.kind); ok {
+		if !c.Namespaced {
+			ns = ""
+		}
+		return c.Plural, ns, false
+	}
+	resource, guessed = resourceFor(o.group, o.kind)
+	return resource, ns, guessed
+}
+
+func inNamespace(ns string) string {
+	if ns == "" {
+		return " cluster-wide"
+	}
+	return " in " + ns
+}
+
+func throughVia(via []string) string {
+	if len(via) == 0 {
+		return ""
+	}
+	return " through " + strings.Join(via, " -> ")
 }
 
 // resourceFor returns the API resource for a kind. Known kinds are exact;

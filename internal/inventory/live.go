@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -25,6 +26,7 @@ var (
 	snapshotsGVR = schema.GroupVersionResource{Group: SnapshotGroup, Version: "v1", Resource: "volumesnapshots"}
 	contentsGVR  = schema.GroupVersionResource{Group: SnapshotGroup, Version: "v1", Resource: "volumesnapshotcontents"}
 	secretsGVR   = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	crdsGVR      = schema.GroupVersionResource{Group: CRDGroup, Version: "v1", Resource: "customresourcedefinitions"}
 )
 
 // RESTConfig builds a client config from a kubeconfig path and context name.
@@ -291,6 +293,27 @@ func loadFromClients(ctx context.Context, cs kubernetes.Interface, dyn dynamic.I
 		}
 	}
 
+	// CustomResourceDefinitions give the exact resource name and scope of
+	// custom resources that own claims. Without them, names are guessed.
+	err = paginate(func(o metav1.ListOptions) (string, error) {
+		l, err := dyn.Resource(crdsGVR).List(ctx, o)
+		if err != nil {
+			return "", err
+		}
+		for i := range l.Items {
+			inv.AddCRD(CRDFromUnstructured(&l.Items[i]))
+		}
+		return l.GetContinue(), nil
+	})
+	switch {
+	case apierrors.IsForbidden(err):
+		notes = append(notes, "the scanner may not list customresourcedefinitions, so the resource names of custom resources that own claims are guessed and owner chains stop at them")
+	case err != nil && !apierrors.IsNotFound(err):
+		return nil, nil, listError("customresourcedefinitions", err)
+	default:
+		notes = append(notes, inv.loadCustomOwners(ctx, dyn)...)
+	}
+
 	snapshotsOK := true
 	for _, d := range []struct {
 		gvr schema.GroupVersionResource
@@ -342,4 +365,64 @@ func listError(what string, err error) error {
 		return fmt.Errorf("listing %s: forbidden. The identity running this tool needs list access to %s (see README: required permissions): %w", what, what, err)
 	}
 	return fmt.Errorf("listing %s: %w", what, err)
+}
+
+// loadCustomOwners reads the ownerReferences of custom resources that own
+// claims or other owners, level by level, so owner chains through operators
+// can be followed. Only kinds that appear as owners are listed, each once,
+// so this ends after at most one round per CRD.
+func (inv *Inventory) loadCustomOwners(ctx context.Context, dyn dynamic.Interface) (notes []string) {
+	listed := map[string]bool{}
+	for {
+		var todo []schema.GroupVersionResource
+		for _, ref := range inv.allOwnerRefs() {
+			gv, err := schema.ParseGroupVersion(ref.APIVersion)
+			if err != nil {
+				continue
+			}
+			c, ok := inv.CRDFor(gv.Group, ref.Kind)
+			if !ok || listed[c.Name] {
+				continue
+			}
+			listed[c.Name] = true
+			todo = append(todo, schema.GroupVersionResource{Group: gv.Group, Version: gv.Version, Resource: c.Plural})
+		}
+		if len(todo) == 0 {
+			return notes
+		}
+		for _, gvr := range todo {
+			err := paginate(func(o metav1.ListOptions) (string, error) {
+				l, err := dyn.Resource(gvr).List(ctx, o)
+				if err != nil {
+					return "", err
+				}
+				for i := range l.Items {
+					u := &l.Items[i]
+					inv.RecordOwners(gvr.Group, u.GetKind(), u.GetNamespace(), u.GetName(), u.GetOwnerReferences())
+				}
+				return l.GetContinue(), nil
+			})
+			if err != nil {
+				notes = append(notes, fmt.Sprintf("could not list %s.%s (%s), so owner chains stop there", gvr.Resource, gvr.Group, apierrors.ReasonForError(err)))
+			}
+		}
+	}
+}
+
+// allOwnerRefs returns the ownerReferences of the claims and of every object
+// whose owners were recorded.
+func (inv *Inventory) allOwnerRefs() []metav1.OwnerReference {
+	var out []metav1.OwnerReference
+	for _, pvc := range inv.PVCs {
+		out = append(out, pvc.OwnerReferences...)
+	}
+	keys := make([]string, 0, len(inv.owners))
+	for k := range inv.owners {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		out = append(out, inv.owners[k]...)
+	}
+	return out
 }

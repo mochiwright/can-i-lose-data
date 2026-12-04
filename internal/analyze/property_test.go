@@ -105,6 +105,25 @@ status: {phase: Completed}
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
 metadata: {name: injector}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: postgresql.db.example.com}
+spec: {group: db.example.com, scope: Namespaced, names: {kind: Postgres, plural: postgresql}}
+---
+apiVersion: db.example.com/v1
+kind: Postgres
+metadata: {name: main, namespace: shop}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: pgdata, namespace: shop, ownerReferences: [{apiVersion: db.example.com/v1, kind: Postgres, name: main, uid: u}]}
+spec: {volumeName: pv-pg}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: pv-pg}
+spec: {persistentVolumeReclaimPolicy: Delete}
 `
 
 // Vocabulary for random rules: real group/resource pairs, so rules mean
@@ -121,11 +140,12 @@ var (
 		{"certificates.k8s.io", "certificatesigningrequests"}, {"certificates.k8s.io", "certificatesigningrequests/approval"},
 		{"certificates.k8s.io", "signers"}, {"admissionregistration.k8s.io", "mutatingwebhookconfigurations"},
 		{"velero.io", "deletebackuprequests"}, {"velero.io", "backups"},
+		{"apiextensions.k8s.io", "customresourcedefinitions"}, {"db.example.com", "postgresql"},
 		{`"*"`, `"*"`},
 	}
 	propVerbs = []string{"get", "list", "create", "update", "patch", "delete", "deletecollection", "impersonate", "bind", "escalate", "approve", `"*"`}
 	// propNames are object names in the world, for rules with resourceNames.
-	propNames = []string{"db", "files", "pv-db", "db-0", "deployer", "nightly", "kubernetes.io/kube-apiserver-client", "nope"}
+	propNames = []string{"db", "files", "pv-db", "db-0", "deployer", "nightly", "kubernetes.io/kube-apiserver-client", "postgresql.db.example.com", "main", "web", "nope"}
 	propNS    = []string{"shop", "tools", "velero"}
 	propSubj  = []string{"{kind: ServiceAccount, name: agent, namespace: shop}", "{kind: ServiceAccount, name: agent, namespace: shop}",
 		"{kind: ServiceAccount, name: deployer, namespace: tools}", `{kind: Group, name: "system:serviceaccounts:tools"}`}
@@ -298,4 +318,34 @@ func TestPropertyOutputIsDeterministic(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Property: the generator reaches the owner cascades, so the properties
+// above cover them.
+func TestPropertyCascadesAreReached(t *testing.T) {
+	r := rand.New(rand.NewSource(5))
+	seen := map[string]int{}
+	for i := 0; i < propCases; i++ {
+		docs := append([]string{world}, render(randomBindings(r), "")...)
+		res, err := Run(mustInventory(t, docs...), agent, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range res.Findings {
+			for _, v := range f.Vectors {
+				switch {
+				case v.Kind == "delete-crd":
+					seen["delete-crd"]++
+				case v.Kind == "forge-owner" && strings.Contains(strings.Join(v.Steps, "\n"), "replacing its ownerReferences"):
+					seen["forge an owner"]++
+				}
+			}
+		}
+	}
+	for _, k := range []string{"delete-crd", "forge an owner"} {
+		if seen[k] < 20 {
+			t.Errorf("only %d %s paths in %d cases; the generator is too weak: %v", seen[k], k, propCases, seen)
+		}
+	}
+	t.Logf("cascades seen: %v", seen)
 }
