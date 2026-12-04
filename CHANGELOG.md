@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The Krew manifest template was indented so that krew-release-bot could
+  not parse it, so new releases were not proposed to the Krew index. CI now
+  renders the template the way the bot does and checks the result.
+
 ## [0.5.0] - 2026-12-03
 
 On a real cluster, hundreds of findings often come from one or two bindings,
