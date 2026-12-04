@@ -5,6 +5,8 @@
 # to match; a mismatch is only reported when a release is published.
 set -euo pipefail
 template="${1:-.krew.yaml}"
+# The Ruby program is in single quotes on purpose: the shell must not expand it.
+# shellcheck disable=SC2016
 ruby -ryaml -e '
   src = File.read(ARGV[0])
   out = src.gsub(/\{\{\s*addURIAndSha\s+"([^"]+)"\s+\.TagName\s*\}\}/) do
