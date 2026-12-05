@@ -122,6 +122,8 @@ For each PVC the tool looks for these **vectors**:
 | Release the PV | `patch`/`update` on the PV | always: setting `reclaimPolicy: Delete` and pointing `claimRef` at another claim UID makes the PV controller treat the claim as gone and delete the disk |
 | Delete an owner | `delete` on any object in the claim's owner chain (operator resource -> StatefulSet -> claim); the garbage collector cascades | same as above |
 | Forge an owner | `patch`/`update` on the claim: an ownerReference to an object that does not exist makes the garbage collector delete it | same as above |
+| Delete the owner's CRD | `delete customresourcedefinitions` on `<plural>.<group>` of a custom resource in the owner chain; deleting a CRD deletes every object of that kind | same as above |
+| Forge an owner's owner | `patch`/`update` on an object in the owner chain: replacing its ownerReferences with one to an object that does not exist makes the garbage collector delete it, and the cascade reaches the claim | same as above |
 | Delete the StatefulSet | `delete` statefulsets, and the StatefulSet has `persistentVolumeClaimRetentionPolicy.whenDeleted: Delete` | same as above |
 | Scale the StatefulSet down | `patch`/`update` on `statefulsets` or `statefulsets/scale`, and `whenScaled: Delete` | same as above |
 | Wipe in place: new pod | `create` pods, or `create` a pod controller (Deployment, ReplicaSet, StatefulSet, DaemonSet, Job, CronJob, ReplicationController) in the namespace, or `patch`/`update` an existing one (checked by name) | always: a pod in the namespace can mount the claim and overwrite it, whatever the reclaim policy |
@@ -129,6 +131,18 @@ For each PVC the tool looks for these **vectors**:
 | Node: kubelet API | `get`/`create` on `nodes/proxy` for the node | the claim is mounted there: commands run in the mounting pod through the kubelet, with no API audit log |
 | Mutating webhook or policy | `create` mutatingwebhookconfigurations, `patch`/`update` an existing one (to point it at another server), or `create` a mutatingadmissionpolicy and its binding | the claim is mounted by a pod: the next pod in its place can get an added container |
 | Wipe in place: existing pod | `create` or `get` on `pods/exec` or `pods/attach`, `patch`/`update` on `pods/ephemeralcontainers`, or `patch`/`update` on the pod itself (its image can be replaced), for a pod that mounts the claim | always |
+
+**Owners and CRDs.** An owner's resource name and scope come from its
+CustomResourceDefinition when the input has one, so an irregular plural
+(`postgresql`) is exact and a cluster-scoped owner needs a cluster-wide
+grant. Without the CRD the plural is guessed from the kind, the owner is
+assumed to be in the claim's namespace, and the step says the name was
+guessed. Only kinds outside the API server's own groups can have a CRD.
+The garbage collector deletes an object only when none of its owners exist;
+an account that can `patch` an owner can replace the whole ownerReferences
+list, so a real owner listed next to the fake one is no obstacle. Live, the
+tool lists only the custom resources whose kinds appear as owners, level by
+level, and notes any it may not list.
 
 `get` on `pods/exec` and `pods/attach` counts because clusters without the
 `AuthorizePodWebsocketUpgradeCreatePermission` gate authorize websocket exec
@@ -344,6 +358,17 @@ findings at or above it, `2` usage or input errors.
 - Review round: a Deployment counts for host access; host access steals node pod tokens; patching an existing webhook or a mutating admission policy (with binding; without → SAFE); Velero resource and label selection, namespace patterns, Helm credentials; pre-bound Available PV; CSR certificate combining user and groups
 - Velero: completed backup protects; DeleteBackupRequest, expiry patch, credentials destroy; delete Backup object → kept; ReadOnly protects; relabel location; namespace include/exclude/wildcard; no volume data; failed backup
 - Available Retain PV from a provisioner: new claim + pod, or PV patch → UNRECOVERABLE; static Available PV → not reported
+
+### v0.6: cascades through owners and CRDs
+Each behaviour below was checked on a kind cluster before it was modelled.
+- Delete the CRD of a custom resource that owns the claim → UNRECOVERABLE (`delete-crd`); `resourceNames` on another CRD → no vector; Retain → RECOVERABLE
+- CRD in the input gives the exact plural (an irregular one) and the CRD name; without it the plural is guessed and the step says so
+- An owner from a built-in group (StatefulSet) never gets a `delete-crd` vector
+- Two levels: the CRD of the owner's owner also cascades
+- `patch` on the StatefulSet or custom resource that owns the claim → `forge-owner` naming that owner; `patch` limited to another name → no vector; status-only access → no vector
+- Cluster-scoped custom resource (from its CRD) as owner: a RoleBinding in the claim's namespace does not allow deleting it; a ClusterRoleBinding does
+- Live: CRDs are listed and used the same way; a cluster without permission to list them still runs, with a note
+- Properties: the vocabulary includes `customresourcedefinitions`, the world has a claim owned by a custom resource, and the generator hits `delete-crd` and owner forging at least 20 times each
 
 ### Properties (1000 random RBAC setups each)
 - Adding a permission never makes any verdict safer

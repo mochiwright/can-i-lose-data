@@ -209,6 +209,8 @@ For every bound PersistentVolumeClaim:
 | Delete or scale down the StatefulSet | `delete`, or `patch`/`update` (incl. `statefulsets/scale`), with `whenDeleted`/`whenScaled: Delete` | same |
 | Overwrite via a new pod | `create` pods or a pod controller, or `patch`/`update` an existing Deployment, Job, CronJob, ... | always |
 | Forge or delete an owner | `patch` the claim (a made-up owner), or delete any object in its owner chain | same |
+| Forge an owner's owner | `patch`/`update` a StatefulSet or operator resource that owns the claim: pointing its ownerReferences at an object that does not exist makes the garbage collector delete it, and the claim with it. Accounts that can patch but not delete are common (GitOps, CI) | same |
+| Delete a CRD | `delete customresourcedefinitions` for the kind of an operator resource in the owner chain: every object of that kind is deleted, and what they own with them | same |
 | Through the node | a hostPath/privileged pod where Pod Security allows it, a hostPath PV, `nodes/proxy`, or a mutating webhook | always, for claims mounted on a node or node-local |
 | Overwrite via an existing pod | `pods/exec`, `pods/attach`, `pods/ephemeralcontainers`, or patching the pod's image, on a pod that mounts it | always |
 

@@ -33,6 +33,14 @@ mutants = [
  ("internal/analyze/analyze.go", 'rootCauses(res.Findings, c.rootBindings)', 'rootCauses(res.Findings, c.ev.Bindings(subj))', "root bindings read after widening"),
  ("internal/analyze/node.go", '		pod := c.podCreation(id, ns)\n		if pod == "" {', '		pod := ""\n		if _, g := c.allowed(id, rbac.Request{Resource: "pods", Namespace: ns}, "create"); g != nil {\n			pod = "can create pods"\n		}\n		if pod == "" {', "host access ignores controllers"),
  ("cmd/can-i-lose-data/main.go", 'return ma > major', 'return ma >= major', "version compare off by one"),
+ ("internal/analyze/analyze.go", '		if !c.Namespaced {\n			ns = ""\n		}', '', "cluster-scoped owner checked in the claim namespace"),
+ ("internal/analyze/analyze.go", '		return c.Plural, ns, false', '		return strings.ToLower(c.Kind) + "s", ns, false', "CRD plural ignored"),
+ ("internal/analyze/analyze.go", '		if _, builtin := builtinGroups[o.group]; !builtin {', '		if true {', "built-in owners get a CRD path"),
+ ("internal/analyze/analyze.go", 'Resource: "customresourcedefinitions", Name: crd}', 'Resource: "customresourcedefinitions"}', "CRD permission not checked by name"),
+ ("internal/analyze/analyze.go", '		if id, verb, g, ok := a.can(req, modifyVerbs...); ok {\n			deletions = append(deletions, deletion{"forge-owner"', '		if id, verb, g, ok := a.can(req, "delete"); ok {\n			deletions = append(deletions, deletion{"forge-owner"', "owner forging needs delete"),
+ ("internal/inventory/files.go", '		inv.RecordOwners(gvk.Group, gvk.Kind, "", u.GetName(), u.GetOwnerReferences())\n', '', "cluster-scoped custom resource owners lost"),
+ ("internal/inventory/live.go", '		out = append(out, inv.owners[k]...)', '		_ = k', "owners of custom resources not followed"),
+ ("internal/inventory/inventory.go", 'Namespaced: scope != "Cluster"', 'Namespaced: true', "CRD scope ignored"),
 ]
 killed = 0
 for f, orig, mut, desc in mutants:
@@ -41,7 +49,7 @@ for f, orig, mut, desc in mutants:
     if orig not in src:
         print(f"SKIP (pattern not found): {desc}"); continue
     open(path, "w").write(src.replace(orig, mut, 1))
-    r = subprocess.run(["go", "test", "-count=1", "./..."], cwd=root, capture_output=True, text=True)
+    r = subprocess.run(["go", "test", "-count=1", "-timeout=300s", "./..."], cwd=root, capture_output=True, text=True)
     open(path, "w").write(src)
     status = "KILLED " if r.returncode != 0 else "SURVIVED"
     killed += r.returncode != 0

@@ -4,6 +4,27 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Deleting a CustomResourceDefinition is a way to lose data: it deletes
+  every object of its kind, so a claim owned by an operator resource (a
+  database cluster, for example) is garbage-collected with it
+  (`delete-crd`).
+- Changing an owner is a way to lose data: an account that may `patch` a
+  StatefulSet or operator resource that owns a claim, but not delete it, can
+  point its ownerReferences at an object that does not exist, and the
+  garbage collector deletes it and the claim (`forge-owner`).
+- CustomResourceDefinitions are read (from the cluster or from `--from`
+  files), so the resource names of custom resources are exact instead of
+  guessed, and cluster-scoped owners are checked cluster-wide.
+- Live: owners of custom resources are read too, so owner chains through
+  operators are followed past the first custom resource.
+- The end-to-end test checks both cascades on a real cluster: the tool
+  reports them, then the ServiceAccount carries them out with only those
+  permissions, and the claims are gone.
+
 ## [0.5.1] - 2026-12-04
 
 ### Fixed

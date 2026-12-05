@@ -34,12 +34,23 @@ func snapshotObjects() []runtime.Object {
 }
 
 func fakeDynamic(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
-	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+	return fakeDynamicWith(nil, objs...)
+}
+
+// fakeDynamicWith also serves the given extra resources, such as custom
+// resources, keyed by resource with their list kinds.
+func fakeDynamicWith(extra map[schema.GroupVersionResource]string, objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
+	kinds := map[schema.GroupVersionResource]string{
 		snapshotsGVR: "VolumeSnapshotList",
 		contentsGVR:  "VolumeSnapshotContentList",
+		crdsGVR:      "CustomResourceDefinitionList",
 		{Group: VeleroGroup, Version: "v1", Resource: "backups"}:                "BackupList",
 		{Group: VeleroGroup, Version: "v1", Resource: "backupstoragelocations"}: "BackupStorageLocationList",
-	}, objs...)
+	}
+	for k, v := range extra {
+		kinds[k] = v
+	}
+	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds, objs...)
 }
 
 func TestLoadFromClients(t *testing.T) {

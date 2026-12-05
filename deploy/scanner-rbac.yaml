@@ -36,3 +36,15 @@ rules:
 - apiGroups: [velero.io]
   resources: [backups, backupstoragelocations]
   verbs: [list]
+# Optional: CustomResourceDefinitions give the exact resource names of
+# custom resources (operator objects) that own claims. Without it the tool
+# guesses them and says so.
+- apiGroups: [apiextensions.k8s.io]
+  resources: [customresourcedefinitions]
+  verbs: [list]
+# Optional: to follow owner chains through operators (a claim owned by a
+# database resource that is owned by another one), add list on those custom
+# resources, for example:
+# - apiGroups: [postgresql.cnpg.io]
+#   resources: [clusters]
+#   verbs: [list]
