@@ -94,12 +94,13 @@ Summary: 0 unrecoverable, 0 recoverable, 3 safe (of 3 claims)
 
 | Method | Command |
 |---|---|
+| [Krew](https://krew.sigs.k8s.io) (kubectl plugin) | `kubectl krew install can-i-lose-data` |
 | Homebrew (macOS, Linux) | `brew install mochiwright/tap/can-i-lose-data` |
 | Container image | `docker run --rm -v ~/.kube:/home/nonroot/.kube:ro ghcr.io/mochiwright/can-i-lose-data --serviceaccount prod/coding-agent` |
 | Go 1.26+ | `go install github.com/mochiwright/can-i-lose-data/cmd/can-i-lose-data@latest` |
 | Binaries | Linux, macOS and Windows on the [releases page](https://github.com/mochiwright/can-i-lose-data/releases) |
 
-**As a kubectl plugin.** Homebrew also installs `kubectl-can_i_lose_data`,
+**As a kubectl plugin.** Krew and Homebrew install `kubectl-can_i_lose_data`,
 so `kubectl can-i-lose-data --serviceaccount prod/coding-agent` works. With
 another install method, copy or link the binary under that name anywhere on
 your `PATH`.
@@ -286,6 +287,9 @@ The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
 | End to end | Every RBAC answer is compared with a real API server's SubjectAccessReview, in a throwaway kind cluster | `make e2e` (also in CI) |
 
 ## Contributing
+
+If the tool found something in your cluster, a GitHub star helps other
+people find it, and an issue telling us what it missed helps even more.
 
 Bug reports, new data-loss paths and fixes are welcome; see
 [CONTRIBUTING.md](CONTRIBUTING.md). A wrong verdict, especially a false SAFE,
