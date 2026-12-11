@@ -4,6 +4,23 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `--all-serviceaccounts` analyses every ServiceAccount, the ones defined
+  and the ones named in bindings, and lists those that can damage data,
+  worst first, with each one's main root cause. `--verbose` adds each
+  account's full report, and JSON gives every account's report. Accounts
+  are analysed in parallel: 300 accounts and 200 claims take about half a
+  second.
+- `--output sarif` writes SARIF 2.1.0 for GitHub code scanning. Each binding
+  that lets an account damage data is one alert, on that binding's line:
+  critical when data can be made unrecoverable, medium when a backup can
+  restore it. Needs `--from`.
+- The GitHub Action takes `all-serviceaccounts: true` and `output: sarif`;
+  the job summary stays a readable text report.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added

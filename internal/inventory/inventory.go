@@ -141,6 +141,9 @@ type Inventory struct {
 	// followed.
 	owners map[string][]metav1.OwnerReference
 
+	// sources maps binding names to where they were read from (files only).
+	sources map[string]Source
+
 	Roles               []rbacv1.Role
 	ClusterRoles        []rbacv1.ClusterRole
 	RoleBindings        []rbacv1.RoleBinding
@@ -154,6 +157,7 @@ func New() *Inventory {
 		Contents: map[string]SnapshotContent{},
 		CRDs:     map[string]CRD{},
 		owners:   map[string][]metav1.OwnerReference{},
+		sources:  map[string]Source{},
 	}
 }
 

@@ -7,8 +7,13 @@ branding:
 
 inputs:
   serviceaccount:
-    description: "The ServiceAccount to analyse, as NAMESPACE/NAME"
-    required: true
+    description: "The ServiceAccount to analyse, as NAMESPACE/NAME. Set this or all-serviceaccounts"
+    required: false
+    default: ""
+  all-serviceaccounts:
+    description: "Analyse every ServiceAccount (true or false)"
+    required: false
+    default: "false"
   from:
     description: "Manifest files or directories to read instead of a cluster, one per line. Leave empty to read the cluster in KUBECONFIG"
     required: false
@@ -22,7 +27,7 @@ inputs:
     required: false
     default: unrecoverable
   output:
-    description: "Report format, text or json"
+    description: "Report format: text, json, or sarif (for github/codeql-action/upload-sarif; needs from)"
     required: false
     default: text
   kubernetes-version:
@@ -99,6 +104,7 @@ runs:
       env:
         BIN: ${{ steps.install.outputs.path }}
         INPUT_SERVICEACCOUNT: ${{ inputs.serviceaccount }}
+        INPUT_ALL: ${{ inputs.all-serviceaccounts }}
         INPUT_FROM: ${{ inputs.from }}
         INPUT_NAMESPACE: ${{ inputs.namespace }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
@@ -108,23 +114,34 @@ runs:
       run: |
         set -uo pipefail
         if [ ! -f "$BIN" ]; then echo "::error::can-i-lose-data is not installed"; exit 2; fi
-        args=(--serviceaccount "$INPUT_SERVICEACCOUNT" --fail-on "$INPUT_FAIL_ON" --output "$INPUT_OUTPUT")
+        args=(--fail-on "$INPUT_FAIL_ON")
+        subject="$INPUT_SERVICEACCOUNT"
+        [ -n "$INPUT_SERVICEACCOUNT" ] && args+=(--serviceaccount "$INPUT_SERVICEACCOUNT")
+        if [ "$INPUT_ALL" = true ]; then args+=(--all-serviceaccounts); subject="every ServiceAccount"; fi
         while IFS= read -r p; do [ -n "$p" ] && args+=(--from "$p"); done <<< "$INPUT_FROM"
         while IFS= read -r n; do [ -n "$n" ] && args+=(--namespace "$n"); done <<< "$INPUT_NAMESPACE"
         [ -n "$INPUT_K8S_VERSION" ] && args+=(--kubernetes-version "$INPUT_K8S_VERSION")
         # Extra flags are split on spaces, like a shell would without quotes.
         [ -n "$INPUT_ARGS" ] && read -r -a extra <<< "$INPUT_ARGS" && args+=("${extra[@]}")
-        report="$RUNNER_TEMP/can-i-lose-data-report.$([ "$INPUT_OUTPUT" = json ] && echo json || echo txt)"
-        "$BIN" "${args[@]}" > "$report"
+        case "$INPUT_OUTPUT" in json) ext=json ;; sarif) ext=sarif ;; *) ext=txt ;; esac
+        report="$RUNNER_TEMP/can-i-lose-data-report.$ext"
+        "$BIN" "${args[@]}" --output "$INPUT_OUTPUT" > "$report"
         code=$?
-        cat "$report"
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         echo "report=$report" >> "$GITHUB_OUTPUT"
+        # SARIF is for upload-sarif; people read the text report.
+        summary="$report"
+        if [ "$ext" = sarif ]; then
+          summary="$RUNNER_TEMP/can-i-lose-data-report.txt"
+          "$BIN" "${args[@]}" --output text > "$summary" || true
+          echo "SARIF report: $report"
+        fi
+        cat "$summary"
         {
-          echo "### can-i-lose-data: \`$INPUT_SERVICEACCOUNT\`"
+          echo "### can-i-lose-data: $subject"
           echo
           echo '```'
-          cat "$report"
+          cat "$summary"
           echo '```'
         } >> "$GITHUB_STEP_SUMMARY"
         # The next step fails the job, with a clear message.

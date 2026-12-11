@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "can-i-lose-data",
+          "version": "v0.7.0-test",
+          "informationUri": "https://github.com/mochiwright/can-i-lose-data",
+          "rules": [
+            {
+              "id": "unrecoverable-data-loss",
+              "name": "UnrecoverableDataLoss",
+              "shortDescription": {
+                "text": "A ServiceAccount can destroy volume data beyond recovery"
+              },
+              "fullDescription": {
+                "text": "A binding lets a ServiceAccount destroy the data of a PersistentVolumeClaim so that no backup or retained volume can bring it back."
+              },
+              "help": {
+                "text": "Every path to the data starts with this binding. Remove it, or narrow the role it grants, so the ServiceAccount can no longer delete or change the claims, their volumes, their owners, or pods that mount them. Run `can-i-lose-data --serviceaccount NAMESPACE/NAME --verbose` to see every path.",
+                "markdown": "Every path to the data starts with this binding. Remove it, or narrow the role it grants, so the ServiceAccount can no longer delete or change the claims, their volumes, their owners, or pods that mount them. Run `can-i-lose-data --serviceaccount NAMESPACE/NAME --verbose` to see every path."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "precision": "high",
+                "problem.severity": "error",
+                "security-severity": "9.1",
+                "tags": [
+                  "security",
+                  "kubernetes",
+                  "rbac",
+                  "data-loss"
+                ]
+              }
+            },
+            {
+              "id": "recoverable-data-loss",
+              "name": "RecoverableDataLoss",
+              "shortDescription": {
+                "text": "A ServiceAccount can damage volume data that a backup can restore"
+              },
+              "fullDescription": {
+                "text": "A binding lets a ServiceAccount delete or damage the data of a PersistentVolumeClaim, but a snapshot, a backup or a retained volume keeps a copy."
+              },
+              "help": {
+                "text": "Every path to the data starts with this binding. Remove it, or narrow the role it grants, so the ServiceAccount can no longer delete or change the claims, their volumes, their owners, or pods that mount them. Run `can-i-lose-data --serviceaccount NAMESPACE/NAME --verbose` to see every path.",
+                "markdown": "Every path to the data starts with this binding. Remove it, or narrow the role it grants, so the ServiceAccount can no longer delete or change the claims, their volumes, their owners, or pods that mount them. Run `can-i-lose-data --serviceaccount NAMESPACE/NAME --verbose` to see every path."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "precision": "high",
+                "problem.severity": "warning",
+                "security-severity": "5.0",
+                "tags": [
+                  "security",
+                  "kubernetes",
+                  "rbac",
+                  "data-loss"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "unrecoverable-data-loss",
+          "level": "error",
+          "message": {
+            "text": "ServiceAccount prod/coding-agent can destroy data beyond recovery through RoleBinding prod/coding-agent-ops -> ClusterRole ops. Claims: 1 unrecoverable, 1 recoverable. For example, prod/orders-db: serviceaccount prod/coding-agent can delete persistentvolumeclaims in prod (RoleBinding prod/coding-agent-ops -> ClusterRole ops), then PV pvc-7f3a has reclaimPolicy Delete, so the disk is deleted with the claim."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/agent-incident/rbac.yaml"
+                },
+                "region": {
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "canILoseData/v1": "9e434d679e587107b1378414f511acf9"
+          }
+        }
+      ]
+    }
+  ]
+}

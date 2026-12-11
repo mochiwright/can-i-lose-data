@@ -47,6 +47,11 @@ func LoadFiles(paths []string) (*Inventory, error) {
 		if err := inv.AddManifests(data); err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
+		// Absolute, so the location does not depend on where it is read.
+		if abs, err := filepath.Abs(f); err == nil {
+			f = abs
+		}
+		inv.recordSources(f, data)
 	}
 	return inv, nil
 }

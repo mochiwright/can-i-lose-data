@@ -126,6 +126,7 @@ func TestUsageErrors(t *testing.T) {
 		"unreadable kubeconfig":   {"--serviceaccount", "a/b", "--kubeconfig", "does-not-exist"},
 		"empty serviceaccount ns": {"--from", example, "--serviceaccount", "/b"},
 		"both account flags":      {"--from", example, "--serviceaccount", "a/b", "--all-serviceaccounts"},
+		"sarif without files":     {"--serviceaccount", "a/b", "-o", "sarif"},
 	}
 	for name, args := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -416,5 +417,36 @@ aggregationRule: {clusterRoleSelectors: [{matchExpressions: [{key: a, operator: 
 	code := run(context.Background(), []string{"--from", example, "--all-serviceaccounts"}, failingWriter{}, &errb)
 	if code != exitUsage || !strings.Contains(errb.String(), "writing report: disk full") {
 		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+}
+
+func TestGoldenSARIF(t *testing.T) {
+	version = "v0.7.0-test"
+	defer func() { version = "dev" }()
+	// As if run from the repository root, as in CI.
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	getwd = func() (string, error) { return root, nil }
+	defer func() { getwd = os.Getwd }()
+	code, out, errOut := runCLI(t, "--from", example, "--all-serviceaccounts", "-o", "sarif")
+	if code != exitFindings {
+		t.Fatalf("exit %d, stderr %s", code, errOut)
+	}
+	if !strings.Contains(out, `"uri": "examples/agent-incident/rbac.yaml"`) {
+		t.Fatalf("binding not placed relative to the root:\n%s", out)
+	}
+	golden(t, "all.sarif", out)
+
+	// One account works too, and a safe one gives no results.
+	code, out, _ = runCLI(t, "--from", example, "--serviceaccount", "prod/readonly-agent", "-o", "sarif")
+	if code != exitOK || !strings.Contains(out, `"results": []`) {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+
+	getwd = func() (string, error) { return "", errors.New("no cwd") }
+	if code, _, errOut := runCLI(t, "--from", example, "--all-serviceaccounts", "-o", "sarif"); code != exitUsage || !strings.Contains(errOut, "no cwd") {
+		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }

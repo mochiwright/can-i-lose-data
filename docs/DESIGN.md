@@ -41,6 +41,29 @@ user name `system:serviceaccount:<ns>:<name>`, and by the groups
 `system:serviceaccounts`, `system:serviceaccounts:<ns>` and
 `system:authenticated`.
 
+With `--all-serviceaccounts`, every ServiceAccount is a subject in turn: the
+ones in the input, and the ones named as subjects of a RoleBinding (without
+a namespace: the binding's) or ClusterRoleBinding. Each is analysed exactly
+as with `--serviceaccount`, in parallel; the report ranks them by
+unrecoverable, then recoverable findings. An account that exists only in a
+group binding (`system:serviceaccounts:<ns>`) and nowhere else is not
+known, so it is not listed; with `--from`, include the ServiceAccount
+manifests.
+
+## SARIF
+
+`--output sarif` turns each root cause of each account into one result,
+placed on the first of its bindings that was read from a file (file and the
+line its YAML document starts on), with any other bindings it needs as
+related locations. A fix changes a binding, so that is where the alert
+belongs. The rule is `unrecoverable-data-loss` (security severity 9.1,
+critical) when the root cause leads to an unrecoverable finding, otherwise
+`recoverable-data-loss` (5.0, medium). The fingerprint hashes the rule, the
+account and the bindings, not the line, so editing other parts of the file
+keeps the same alert. An unsafe finding whose paths start from none of the account's
+bindings becomes a result without a location. Live clusters have no files,
+so SARIF needs `--from`.
+
 ## RBAC evaluation
 
 The tool evaluates RBAC itself instead of asking the API server, because it

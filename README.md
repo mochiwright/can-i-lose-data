@@ -29,6 +29,9 @@ No cluster needed: the repository ships an example of a real incident pattern.
 brew install mochiwright/tap/can-i-lose-data
 git clone --depth 1 https://github.com/mochiwright/can-i-lose-data && cd can-i-lose-data
 can-i-lose-data --from examples/agent-incident --serviceaccount prod/coding-agent
+
+# Or ask the other way round: which accounts can damage data?
+can-i-lose-data --from examples/agent-incident --all-serviceaccounts
 ```
 
 ## Why
@@ -123,7 +126,23 @@ can-i-lose-data --serviceaccount ai-agents/coding-agent
 
 # Or check manifests before you apply them (no cluster needed)
 can-i-lose-data --from ./deploy --serviceaccount ai-agents/coding-agent
+
+# Don't know which account to check? List every account that can damage data
+can-i-lose-data --all-serviceaccounts
 ```
+
+```text
+can-i-lose-data: every ServiceAccount (2)
+
+ServiceAccount     Unrecoverable  Recoverable  Main root cause
+prod/coding-agent              1            1  RoleBinding prod/coding-agent-ops -> ClusterRole ops
+
+Summary: of 2 ServiceAccounts, 1 can make data unrecoverable, 0 can damage only recoverable data, 1 is safe (of 3 claims)
+```
+
+On a live cluster the list includes Kubernetes' own controllers in
+`kube-system` (the garbage collector, the PV binder, ...). They need these
+permissions to do their job; look at the accounts you or your tools created.
 
 Exit code `1` means at least one claim can be made unrecoverable, so it can
 gate a CI pipeline.
@@ -144,11 +163,12 @@ summary.
 
 | Input | Default | Meaning |
 |---|---|---|
-| `serviceaccount` | (required) | `NAMESPACE/NAME` to analyse |
+| `serviceaccount` | | `NAMESPACE/NAME` to analyse |
+| `all-serviceaccounts` | `false` | `true` to analyse every account instead |
 | `from` | | Manifest files or directories, one per line |
 | `namespace` | | Only these namespaces, one per line |
 | `fail-on` | `unrecoverable` | `unrecoverable`, `recoverable` or `never` |
-| `output` | `text` | `text` or `json` |
+| `output` | `text` | `text`, `json` or `sarif` |
 | `kubernetes-version` | | e.g. `1.35` |
 | `version` | the action's tag | Release to run |
 | `args` | | Extra flags |
@@ -161,6 +181,35 @@ decide yourself, set `fail-on: never`.
 
 The action downloads the release binary and checks it against
 `checksums.txt` before running it.
+
+### GitHub code scanning
+
+With `output: sarif`, every binding that lets an account damage data
+becomes a code scanning alert on that binding's line, in the Security tab
+and on pull requests that add it. Unrecoverable data is a critical alert,
+recoverable data a medium one.
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+steps:
+  - uses: actions/checkout@v7
+  - uses: mochiwright/can-i-lose-data@v0.7.0
+    with:
+      all-serviceaccounts: true
+      from: deploy/
+      output: sarif
+      fail-on: never      # let code scanning decide; the upload below must run
+  - uses: github/codeql-action/upload-sarif@v4
+    with:
+      sarif_file: ${{ runner.temp }}/can-i-lose-data-report.sarif
+      category: can-i-lose-data
+```
+
+SARIF needs `--from`, because each alert points at a file. Paths are
+written relative to the directory the tool runs in, so run it from the
+repository root.
 
 ## Usage
 
@@ -176,22 +225,26 @@ can-i-lose-data --serviceaccount prod/coding-agent --from ./manifests
 
 # JSON for tooling, only some namespaces, and stricter CI
 can-i-lose-data --serviceaccount prod/coding-agent --output json --namespace prod --fail-on recoverable
+
+# Every account, as SARIF for GitHub code scanning
+can-i-lose-data --all-serviceaccounts --from ./manifests --output sarif > results.sarif
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--serviceaccount ns/name` | The credential to analyse (required) |
+| `--serviceaccount ns/name` | The credential to analyse |
+| `--all-serviceaccounts` | Analyse every ServiceAccount (defined, or named in a binding) and list the ones that can damage data, worst first. `--verbose` adds each one's full report |
 | `--from path` | Read manifests from a file or directory instead of a cluster (repeatable) |
 | `--kubeconfig`, `--context` | Which cluster to read |
 | `--namespace ns`, `-n ns` | Only analyse claims in this namespace (repeatable) |
-| `--output text\|json`, `-o` | Output format (JSON has a `schemaVersion`) |
+| `--output text\|json\|sarif`, `-o` | Output format (JSON has a `schemaVersion`; SARIF needs `--from`) |
 | `--verbose`, `-v` | Text output: every path for every claim, not only the root causes |
 | `--fail-on unrecoverable\|recoverable\|never` | When to exit with code 1 (default `unrecoverable`) |
 | `--no-builtin-roles` | With `--from`, do not add Kubernetes' built-in roles |
 | `--kubernetes-version` | The cluster's version (read from the cluster when live); before 1.35, `get` on `pods/exec` allows exec |
 
-Exit codes: `0` no findings at or above `--fail-on`, `1` findings, `2` usage
-or input error.
+Exit codes: `0` no findings at or above `--fail-on` (for any account), `1`
+findings, `2` usage or input error.
 
 The tool is **read-only**: it only lists objects and never acts as the
 credential it analyses. The identity that runs it needs the permissions in
@@ -269,7 +322,8 @@ The full rules and the test plan are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Roadmap
 
-- SARIF output, so findings appear in GitHub code scanning
+- Known Kubernetes CVEs that turn a permission into data loss on
+  unpatched versions
 - A generated least-privilege Role for the analysed credential
 - Inputs from AI-agent configs (for example kagent Agents and MCP servers)
 

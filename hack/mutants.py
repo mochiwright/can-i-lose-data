@@ -41,7 +41,24 @@ mutants = [
  ("internal/inventory/files.go", '		inv.RecordOwners(gvk.Group, gvk.Kind, "", u.GetName(), u.GetOwnerReferences())\n', '', "cluster-scoped custom resource owners lost"),
  ("internal/inventory/live.go", '		out = append(out, inv.owners[k]...)', '		_ = k', "owners of custom resources not followed"),
  ("internal/inventory/inventory.go", 'Namespaced: scope != "Cluster"', 'Namespaced: true', "CRD scope ignored"),
+ ("internal/analyze/all.go", '				ns = defaultNS', '', "RoleBinding subject namespace not defaulted"),
+ ("internal/analyze/all.go", '			if s.Kind != rbacv1.ServiceAccountKind {', '			if s.Kind == "User" {', "group subjects listed as accounts"),
+ ("internal/analyze/all.go", '		return b.Count(Recoverable) - a.Count(Recoverable)', '		return 0', "accounts not ranked by recoverable claims"),
+ ("internal/analyze/all.go", '		if err != nil {\n			return nil, err\n		}\n	}\n	// The input', '		_ = err\n	}\n	// The input', "analysis errors dropped"),
+ ("internal/report/all.go", '		if shared(n) {', '		if true {', "account notes repeated at the top"),
+ ("internal/report/all.go", '		r.Notes = nil // printed once above', '', "notes repeated per account"),
+ ("internal/inventory/sources.go", 'if t := strings.TrimSpace(line); cur.line == 0 && t != "" && !strings.HasPrefix(t, "#") {', 'if t := strings.TrimSpace(line); cur.line == 0 && t != "" {', "location on a comment line"),
+ ("internal/inventory/sources.go", '			ns = corev1.NamespaceDefault', '', "binding without namespace not located"),
+ ("internal/inventory/sources.go", '	if _, seen := inv.sources[key]; !seen {', '	if true {', "last duplicate binding located"),
+ ("internal/report/sarif.go", '			if rc.Unrecoverable > 0 {', '			if rc.Recoverable == 0 {', "SARIF rule by recoverable count"),
+ ("internal/report/sarif.go", '	if rel, err := filepath.Rel(base, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {', '	if rel, err := filepath.Rel(base, path); err == nil {', "SARIF paths outside the repo made relative"),
+ ("internal/report/sarif.go", 'fingerprint(rule, account, grantNames(rc.Grants))', 'fingerprint(rule, account)', "SARIF fingerprints collide"),
+ ("internal/report/sarif.go", '			if f.Verdict == analyze.Safe || rootList(f) != "" {', '			if f.Verdict == analyze.Safe {', "SARIF reports rooted findings twice"),
+ ("cmd/can-i-lose-data/main.go", '	if *output == "sarif" && len(from) == 0 {', '	if false {', "SARIF allowed without files"),
 ]
+# MUTANTS=word runs only the mutants whose description contains it.
+only = os.environ.get("MUTANTS", "")
+mutants = [m for m in mutants if only in m[3]]
 killed = 0
 for f, orig, mut, desc in mutants:
     path = os.path.join(root, f)
