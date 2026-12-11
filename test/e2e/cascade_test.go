@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +170,16 @@ spec:
 	}
 	if strings.Contains(got, "guessed") {
 		t.Errorf("a resource name was guessed although the CRD is in the cluster\n%s", got)
+	}
+	// Every account at once: the operator is listed with both claims.
+	out.Reset()
+	all := exec.Command("go", "run", "../../cmd/can-i-lose-data", "--all-serviceaccounts", "--namespace", "e2e-gc")
+	all.Stdout, all.Stderr = &out, &out
+	if err := all.Run(); err == nil {
+		t.Errorf("--all-serviceaccounts: want exit 1, got 0\n%s", out.String())
+	}
+	if !regexp.MustCompile(`(?m)^e2e-gc/operator +2 +0 `).MatchString(out.String()) {
+		t.Errorf("--all-serviceaccounts does not list e2e-gc/operator with 2 unrecoverable claims\n%s", out.String())
 	}
 	if t.Failed() {
 		return

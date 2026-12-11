@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,8 +144,18 @@ func FuzzAddManifests(f *testing.F) {
 	f.Add([]byte("apiVersion: v1\nkind: List\nitems: [{apiVersion: v1, kind: Pod, metadata: {name: p}}]"))
 	f.Add([]byte(`{"apiVersion":"snapshot.storage.k8s.io/v1","kind":"VolumeSnapshot","metadata":{"name":"s"},"status":{"readyToUse":"yes"}}`))
 	f.Add([]byte("---\n---\n"))
+	f.Add([]byte("# c\n--- # c\nkind: RoleBinding\nmetadata: {name: b}\n---\nkind: List\nitems: [{kind: ClusterRoleBinding, metadata: {name: c}}]"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		_ = New().AddManifests(data) // must never panic
+		// Neither may panic, and every location is a line of the input.
+		inv := New()
+		_ = inv.AddManifests(data)
+		inv.recordSources("f.yaml", data)
+		lines := bytes.Count(data, []byte("\n")) + 1
+		for k, src := range inv.sources {
+			if src.Line < 1 || src.Line > lines {
+				t.Fatalf("%s is on line %d of a %d-line input", k, src.Line, lines)
+			}
+		}
 	})
 }
 

@@ -72,12 +72,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("can-i-lose-data", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		sa          = fs.String("serviceaccount", "", "ServiceAccount to analyse, as namespace/name (required)")
+		sa          = fs.String("serviceaccount", "", "ServiceAccount to analyse, as namespace/name")
+		allSAs      = fs.Bool("all-serviceaccounts", false, "analyse every ServiceAccount and list the ones that can damage data, worst first")
 		from        multiFlag
 		namespaces  multiFlag
 		kubeconfig  = fs.String("kubeconfig", "", "path to a kubeconfig (default: $KUBECONFIG or ~/.kube/config)")
 		kubeContext = fs.String("context", "", "kubeconfig context to use")
-		output      = fs.String("output", "text", "output format: text or json")
+		output      = fs.String("output", "text", "output format: text, json, or sarif (for GitHub code scanning; needs --from)")
 		failOn      = fs.String("fail-on", "unrecoverable", "exit 1 when a claim is at least this bad: unrecoverable, recoverable, or never")
 		timeout     = fs.Duration("timeout", 60*time.Second, "time limit for reading a live cluster")
 		showVersion = fs.Bool("version", false, "print the version and exit")
@@ -91,8 +92,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(output, "o", "text", "shorthand for --output")
 	fs.BoolVar(verbose, "v", false, "shorthand for --verbose")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: %s --serviceaccount NAMESPACE/NAME [flags]\n\n", progName)
-		fmt.Fprintf(stderr, "Shows which PersistentVolumeClaims the ServiceAccount can destroy beyond recovery.\n")
+		fmt.Fprintf(stderr, "Usage: %s --serviceaccount NAMESPACE/NAME [flags]\n", progName)
+		fmt.Fprintf(stderr, "       %s --all-serviceaccounts [flags]\n\n", progName)
+		fmt.Fprintf(stderr, "Shows which PersistentVolumeClaims a ServiceAccount can destroy beyond recovery,\n")
+		fmt.Fprintf(stderr, "or which ServiceAccounts can damage data.\n")
 		fmt.Fprintf(stderr, "It only reads objects; it never changes anything.\n\n")
 		fs.PrintDefaults()
 	}
@@ -111,11 +114,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	ns, name, ok := strings.Cut(*sa, "/")
-	if !ok || ns == "" || name == "" || strings.Contains(name, "/") {
+	switch {
+	case *allSAs && *sa != "":
+		return usageError(stderr, "use --serviceaccount or --all-serviceaccounts, not both")
+	case *allSAs:
+	case *sa == "":
+		return usageError(stderr, "--serviceaccount NAMESPACE/NAME or --all-serviceaccounts is required")
+	case !ok || ns == "" || name == "" || strings.Contains(name, "/"):
 		return usageError(stderr, "--serviceaccount must be namespace/name, got %q", *sa)
 	}
-	if *output != "text" && *output != "json" {
-		return usageError(stderr, "--output must be text or json, got %q", *output)
+	if *output != "text" && *output != "json" && *output != "sarif" {
+		return usageError(stderr, "--output must be text, json or sarif, got %q", *output)
+	}
+	if *output == "sarif" && len(from) == 0 {
+		return usageError(stderr, "--output sarif needs --from: code scanning places each result on a file")
 	}
 	threshold := analyze.Unrecoverable + 1 // "never": nothing reaches it
 	if *failOn != "never" {
@@ -191,26 +203,62 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		notes = append(notes, "The Kubernetes version is unknown, so \"get\" on pods/exec and pods/attach is counted as allowing exec, as it does before 1.35. Set --kubernetes-version to be exact.")
 	}
 
-	res, err := analyze.Run(inv, rbac.ForServiceAccount(ns, name), analyze.Options{Namespaces: namespaces, ExecNeedsCreate: execNeedsCreate})
+	opts := analyze.Options{Namespaces: namespaces, ExecNeedsCreate: execNeedsCreate}
+	var rs []analyze.Result
+	if *allSAs {
+		rs, err = analyze.RunAll(inv, opts)
+	} else {
+		var res analyze.Result
+		res, err = analyze.Run(inv, rbac.ForServiceAccount(ns, name), opts)
+		rs = []analyze.Result{res}
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return exitUsage
 	}
-	res.Notes = append(notes, res.Notes...)
-
-	if *output == "json" {
-		err = report.JSON(stdout, res)
-	} else {
-		err = report.Text(stdout, res, *verbose)
+	worst := analyze.Safe
+	for i := range rs {
+		rs[i].Notes = append(slices.Clone(notes), rs[i].Notes...)
+		worst = max(worst, rs[i].Worst())
+	}
+	switch {
+	case *output == "sarif":
+		err = writeSARIF(stdout, inv, rs)
+	case *allSAs && *output == "json":
+		err = report.JSONAll(stdout, rs)
+	case *allSAs:
+		err = report.TextAll(stdout, rs, *verbose)
+	case *output == "json":
+		err = report.JSON(stdout, rs[0])
+	default:
+		err = report.Text(stdout, rs[0], *verbose)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "error: writing report: %v\n", err)
 		return exitUsage
 	}
-	if res.Worst() >= threshold {
+	if worst >= threshold {
 		return exitFindings
 	}
 	return exitOK
+}
+
+// getwd is os.Getwd, replaced in tests.
+var getwd = os.Getwd
+
+func writeSARIF(w io.Writer, inv *inventory.Inventory, rs []analyze.Result) error {
+	base, err := getwd()
+	if err != nil {
+		return err
+	}
+	return report.SARIF(w, rs, report.SARIFOptions{
+		Version: version,
+		BaseDir: base,
+		Locate: func(binding string) (string, int, bool) {
+			src, ok := inv.BindingSource(binding)
+			return src.File, src.Line, ok
+		},
+	})
 }
 
 // atLeast reports whether version ("1.35", "v1.35.2") is at least

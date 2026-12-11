@@ -125,6 +125,8 @@ func TestUsageErrors(t *testing.T) {
 		"missing path":            {"--from", "does-not-exist", "--serviceaccount", "a/b"},
 		"unreadable kubeconfig":   {"--serviceaccount", "a/b", "--kubeconfig", "does-not-exist"},
 		"empty serviceaccount ns": {"--from", example, "--serviceaccount", "/b"},
+		"both account flags":      {"--from", example, "--serviceaccount", "a/b", "--all-serviceaccounts"},
+		"sarif without files":     {"--serviceaccount", "a/b", "-o", "sarif"},
 	}
 	for name, args := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -318,6 +320,11 @@ func TestLiveRunAgainstFakeServer(t *testing.T) {
 	if strings.Contains(out, "Kubernetes version is unknown") {
 		t.Fatalf("version not read from the cluster:\n%s", out)
 	}
+	// The account is only named in a binding, and is still found.
+	code, out, errOut = runCLI(t, "--kubeconfig", kubeconfig, "--all-serviceaccounts")
+	if code != exitFindings || !strings.Contains(out, "shop/agent                  1            0") {
+		t.Fatalf("all: exit %d\n%s\n%s", code, out, errOut)
+	}
 	srv.Close()
 	if code, _, _ := runCLI(t, "--kubeconfig", kubeconfig, "--serviceaccount", "shop/agent", "--timeout", "2s"); code != exitUsage {
 		t.Fatalf("unreachable cluster: exit %d", code)
@@ -362,5 +369,84 @@ func TestWriteErrorIsReported(t *testing.T) {
 	code := run(context.Background(), []string{"--from", example, "--serviceaccount", "prod/coding-agent"}, failingWriter{}, &errb)
 	if code != exitUsage || !strings.Contains(errb.String(), "writing report: disk full") {
 		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+}
+
+func TestGoldenAllServiceAccounts(t *testing.T) {
+	for _, tt := range []struct {
+		file string
+		args []string
+	}{
+		{"all.txt", nil},
+		{"all-verbose.txt", []string{"-v"}},
+		{"all.json", []string{"-o", "json"}},
+	} {
+		code, out, errOut := runCLI(t, append([]string{"--from", example, "--all-serviceaccounts"}, tt.args...)...)
+		if code != exitFindings {
+			t.Fatalf("%s: exit %d, stderr %s", tt.file, code, errOut)
+		}
+		golden(t, tt.file, out)
+	}
+	// Limited to staging's claims, no account can damage anything, so even
+	// the strictest --fail-on passes.
+	code, out, _ := runCLI(t, "--from", example, "--all-serviceaccounts", "--fail-on", "recoverable", "-n", "staging")
+	if code != exitOK || !strings.Contains(out, "of 2 ServiceAccounts, 0 can") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+func TestAllServiceAccountsErrors(t *testing.T) {
+	dir := t.TempDir()
+	bad := `
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: a, namespace: b}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: agg}
+aggregationRule: {clusterRoleSelectors: [{matchExpressions: [{key: a, operator: Bogus}]}]}
+`
+	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "--from", dir, "--all-serviceaccounts"); code != exitUsage || !strings.Contains(errOut, "invalid aggregation selector") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	var errb bytes.Buffer
+	code := run(context.Background(), []string{"--from", example, "--all-serviceaccounts"}, failingWriter{}, &errb)
+	if code != exitUsage || !strings.Contains(errb.String(), "writing report: disk full") {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+}
+
+func TestGoldenSARIF(t *testing.T) {
+	version = "v0.7.0-test"
+	defer func() { version = "dev" }()
+	// As if run from the repository root, as in CI.
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	getwd = func() (string, error) { return root, nil }
+	defer func() { getwd = os.Getwd }()
+	code, out, errOut := runCLI(t, "--from", example, "--all-serviceaccounts", "-o", "sarif")
+	if code != exitFindings {
+		t.Fatalf("exit %d, stderr %s", code, errOut)
+	}
+	if !strings.Contains(out, `"uri": "examples/agent-incident/rbac.yaml"`) {
+		t.Fatalf("binding not placed relative to the root:\n%s", out)
+	}
+	golden(t, "all.sarif", out)
+
+	// One account works too, and a safe one gives no results.
+	code, out, _ = runCLI(t, "--from", example, "--serviceaccount", "prod/readonly-agent", "-o", "sarif")
+	if code != exitOK || !strings.Contains(out, `"results": []`) {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+
+	getwd = func() (string, error) { return "", errors.New("no cwd") }
+	if code, _, errOut := runCLI(t, "--from", example, "--all-serviceaccounts", "-o", "sarif"); code != exitUsage || !strings.Contains(errOut, "no cwd") {
+		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }
