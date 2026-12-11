@@ -163,26 +163,9 @@ func Text(w io.Writer, r analyze.Result, verbose bool) error {
 	if len(r.Findings) == 0 {
 		b.WriteString("No PersistentVolumeClaims found.\n\n")
 	}
-	claims, volumes := 0, 0
-	for _, f := range r.Findings {
-		if f.Kind == analyze.KindVolume {
-			volumes++
-		} else {
-			claims++
-		}
-	}
-	scope := fmt.Sprintf("%d claims", claims)
-	if volumes > 0 {
-		scope += fmt.Sprintf(" and %d released volume%s", volumes, plural(volumes, "", "s"))
-	}
 	fmt.Fprintf(&b, "Summary: %d unrecoverable, %d recoverable, %d safe (of %s)\n",
-		counts[analyze.Unrecoverable], counts[analyze.Recoverable], counts[analyze.Safe], scope)
-	if len(r.Notes) > 0 {
-		b.WriteString("\nNotes:\n")
-		for _, n := range r.Notes {
-			fmt.Fprintf(&b, "  - %s\n", n)
-		}
-	}
+		counts[analyze.Unrecoverable], counts[analyze.Recoverable], counts[analyze.Safe], scope(r.Findings))
+	writeNotes(&b, r.Notes)
 	if unsafe > 0 && !verbose {
 		b.WriteString("\nRun with --verbose to see every path for every claim.\n")
 	}
@@ -230,7 +213,8 @@ type jsonIdentity struct {
 }
 
 type jsonReport struct {
-	SchemaVersion int             `json:"schemaVersion"`
+	// SchemaVersion is left out of the per-account reports in JSONAll.
+	SchemaVersion int             `json:"schemaVersion,omitempty"`
 	Subject       string          `json:"subject"`
 	Reachable     []jsonIdentity  `json:"reachable"`
 	Summary       map[string]int  `json:"summary"`
@@ -241,14 +225,26 @@ type jsonReport struct {
 
 // JSON writes the machine-readable report.
 func JSON(w io.Writer, r analyze.Result) error {
+	out := toJSON(r)
+	out.SchemaVersion = SchemaVersion
+	return encode(w, out)
+}
+
+func encode(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
+func toJSON(r analyze.Result) jsonReport {
 	out := jsonReport{
-		SchemaVersion: SchemaVersion,
-		Subject:       r.Subject,
-		Summary:       map[string]int{"unrecoverable": 0, "recoverable": 0, "safe": 0},
-		Reachable:     []jsonIdentity{},
-		RootCauses:    []jsonRootCause{},
-		Findings:      []jsonFinding{},
-		Notes:         r.Notes,
+		Subject:    r.Subject,
+		Summary:    map[string]int{"unrecoverable": 0, "recoverable": 0, "safe": 0},
+		Reachable:  []jsonIdentity{},
+		RootCauses: []jsonRootCause{},
+		Findings:   []jsonFinding{},
+		Notes:      r.Notes,
 	}
 	for _, id := range r.Reachable {
 		out.Reachable = append(out.Reachable, jsonIdentity{Subject: id.Subject.String(), Path: id.Path})
@@ -285,8 +281,5 @@ func JSON(w io.Writer, r analyze.Result) error {
 		}
 		out.Findings = append(out.Findings, jf)
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	return enc.Encode(out)
+	return out
 }

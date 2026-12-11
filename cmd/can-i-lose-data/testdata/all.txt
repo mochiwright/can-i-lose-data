@@ -1,0 +1,14 @@
+can-i-lose-data: every ServiceAccount (2)
+
+ServiceAccount     Unrecoverable  Recoverable  Main root cause
+prod/coding-agent              1            1  RoleBinding prod/coding-agent-ops -> ClusterRole ops
+
+Summary: of 2 ServiceAccounts, 1 can make data unrecoverable, 0 can damage only recoverable data, 1 is safe (of 3 claims)
+
+Notes:
+  - The Kubernetes version is unknown, so "get" on pods/exec and pods/attach is counted as allowing exec, as it does before 1.35. Set --kubernetes-version to be exact.
+  - Only the RBAC authorizer is modelled. Admission policies, webhooks or finalizers that block deletes are not.
+  - Only built-in pod controllers are checked. Operators or custom resources that create pods from a spec the subject can edit are not.
+  - Snapshots are trusted as backups. If your CSI driver stores snapshots on the same disk as the volume, they are not real backups.
+
+Run with --serviceaccount NAMESPACE/NAME, or with --verbose, to see the paths.

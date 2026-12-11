@@ -105,7 +105,7 @@ const (
 	readAll     = `{apiGroups: ["*"], resources: ["*"], verbs: [get, list, watch]}`
 )
 
-func mustInventory(t *testing.T, docs ...string) *inventory.Inventory {
+func mustInventory(t testing.TB, docs ...string) *inventory.Inventory {
 	t.Helper()
 	inv := inventory.New()
 	if err := inv.AddManifests([]byte(strings.Join(docs, "\n---\n"))); err != nil {

@@ -72,7 +72,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("can-i-lose-data", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		sa          = fs.String("serviceaccount", "", "ServiceAccount to analyse, as namespace/name (required)")
+		sa          = fs.String("serviceaccount", "", "ServiceAccount to analyse, as namespace/name")
+		allSAs      = fs.Bool("all-serviceaccounts", false, "analyse every ServiceAccount and list the ones that can damage data, worst first")
 		from        multiFlag
 		namespaces  multiFlag
 		kubeconfig  = fs.String("kubeconfig", "", "path to a kubeconfig (default: $KUBECONFIG or ~/.kube/config)")
@@ -91,8 +92,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(output, "o", "text", "shorthand for --output")
 	fs.BoolVar(verbose, "v", false, "shorthand for --verbose")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: %s --serviceaccount NAMESPACE/NAME [flags]\n\n", progName)
-		fmt.Fprintf(stderr, "Shows which PersistentVolumeClaims the ServiceAccount can destroy beyond recovery.\n")
+		fmt.Fprintf(stderr, "Usage: %s --serviceaccount NAMESPACE/NAME [flags]\n", progName)
+		fmt.Fprintf(stderr, "       %s --all-serviceaccounts [flags]\n\n", progName)
+		fmt.Fprintf(stderr, "Shows which PersistentVolumeClaims a ServiceAccount can destroy beyond recovery,\n")
+		fmt.Fprintf(stderr, "or which ServiceAccounts can damage data.\n")
 		fmt.Fprintf(stderr, "It only reads objects; it never changes anything.\n\n")
 		fs.PrintDefaults()
 	}
@@ -111,7 +114,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	ns, name, ok := strings.Cut(*sa, "/")
-	if !ok || ns == "" || name == "" || strings.Contains(name, "/") {
+	switch {
+	case *allSAs && *sa != "":
+		return usageError(stderr, "use --serviceaccount or --all-serviceaccounts, not both")
+	case *allSAs:
+	case *sa == "":
+		return usageError(stderr, "--serviceaccount NAMESPACE/NAME or --all-serviceaccounts is required")
+	case !ok || ns == "" || name == "" || strings.Contains(name, "/"):
 		return usageError(stderr, "--serviceaccount must be namespace/name, got %q", *sa)
 	}
 	if *output != "text" && *output != "json" {
@@ -191,7 +200,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		notes = append(notes, "The Kubernetes version is unknown, so \"get\" on pods/exec and pods/attach is counted as allowing exec, as it does before 1.35. Set --kubernetes-version to be exact.")
 	}
 
-	res, err := analyze.Run(inv, rbac.ForServiceAccount(ns, name), analyze.Options{Namespaces: namespaces, ExecNeedsCreate: execNeedsCreate})
+	opts := analyze.Options{Namespaces: namespaces, ExecNeedsCreate: execNeedsCreate}
+	if *allSAs {
+		return runAll(inv, opts, notes, *output, *verbose, threshold, stdout, stderr)
+	}
+	res, err := analyze.Run(inv, rbac.ForServiceAccount(ns, name), opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return exitUsage
@@ -208,6 +221,33 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if res.Worst() >= threshold {
+		return exitFindings
+	}
+	return exitOK
+}
+
+// runAll analyses and reports every ServiceAccount.
+func runAll(inv *inventory.Inventory, opts analyze.Options, notes []string, output string, verbose bool, threshold analyze.Verdict, stdout, stderr io.Writer) int {
+	rs, err := analyze.RunAll(inv, opts)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return exitUsage
+	}
+	worst := analyze.Safe
+	for i := range rs {
+		rs[i].Notes = append(slices.Clone(notes), rs[i].Notes...)
+		worst = max(worst, rs[i].Worst())
+	}
+	if output == "json" {
+		err = report.JSONAll(stdout, rs)
+	} else {
+		err = report.TextAll(stdout, rs, verbose)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "error: writing report: %v\n", err)
+		return exitUsage
+	}
+	if worst >= threshold {
 		return exitFindings
 	}
 	return exitOK
