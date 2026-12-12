@@ -1,0 +1,27 @@
+# Charts the real-world test installs into a kind cluster, one per line:
+# release  repo-name  repo-url  chart  namespace  [extra helm flags...]
+# Pick popular charts with their own RBAC: operators, GitOps, storage,
+# backup, security and AI tools. Versions float on purpose, so the test
+# sees what users install today; the job log records the versions.
+argocd            argo                 https://argoproj.github.io/argo-helm                  argo/argo-cd                              argocd
+argo-workflows    argo                 https://argoproj.github.io/argo-helm                  argo/argo-workflows                       argo
+flux2             fluxcd-community     https://fluxcd-community.github.io/helm-charts        fluxcd-community/flux2                    flux-system
+kps               prometheus-community https://prometheus-community.github.io/helm-charts    prometheus-community/kube-prometheus-stack monitoring
+velero            vmware-tanzu         https://vmware-tanzu.github.io/helm-charts            vmware-tanzu/velero                       velero
+cert-manager      jetstack             https://charts.jetstack.io                            jetstack/cert-manager                     cert-manager --set crds.enabled=true
+external-secrets  external-secrets     https://charts.external-secrets.io                    external-secrets/external-secrets         external-secrets
+keda              kedacore             https://kedacore.github.io/charts                     kedacore/keda                             keda
+kyverno           kyverno              https://kyverno.github.io/kyverno                     kyverno/kyverno                           kyverno
+longhorn          longhorn             https://charts.longhorn.io                            longhorn/longhorn                         longhorn-system
+rook              rook-release         https://charts.rook.io/release                        rook-release/rook-ceph                    rook-ceph
+cnpg              cnpg                 https://cloudnative-pg.github.io/charts               cnpg/cloudnative-pg                       cnpg-system
+crossplane        crossplane-stable    https://charts.crossplane.io/stable                   crossplane-stable/crossplane              crossplane-system
+gatekeeper        gatekeeper           https://open-policy-agent.github.io/gatekeeper/charts gatekeeper/gatekeeper                     gatekeeper-system
+trivy             aqua                 https://aquasecurity.github.io/helm-charts            aqua/trivy-operator                       trivy-system
+falco             falcosecurity        https://falcosecurity.github.io/charts                falcosecurity/falco                       falco
+jenkins           jenkins              https://charts.jenkins.io                             jenkins/jenkins                           jenkins
+strimzi           strimzi              https://strimzi.io/charts                             strimzi/strimzi-kafka-operator            kafka
+minio             minio-operator       https://operator.min.io                               minio-operator/operator                   minio-operator
+k8sgpt            k8sgpt               https://charts.k8sgpt.ai                              k8sgpt/k8sgpt-operator                    k8sgpt
+loki              grafana              https://grafana.github.io/helm-charts                 grafana/loki                              loki --set deploymentMode=SingleBinary --set loki.storage.type=filesystem --set singleBinary.replicas=1 --set loki.commonConfig.replication_factor=1 --set loki.useTestSchema=true --set read.replicas=0 --set write.replicas=0 --set backend.replicas=0 --set chunksCache.enabled=false --set resultsCache.enabled=false --set loki.auth_enabled=false
+ingress-nginx     ingress-nginx        https://kubernetes.github.io/ingress-nginx            ingress-nginx/ingress-nginx               ingress-nginx
