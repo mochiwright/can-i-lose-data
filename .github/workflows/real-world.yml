@@ -1,0 +1,46 @@
+name: real-world
+
+# Installs 20+ popular Helm charts into a kind cluster and checks the tool
+# against them, live and from `helm template` output (hack/real-world.sh).
+# Run before every release; also weekly, since the charts keep changing.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  pull_request:
+    paths:
+      - hack/real-world*
+      - test/real-world/**
+      - .github/workflows/real-world.yml
+
+permissions:
+  contents: read
+
+jobs:
+  charts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: real-world
+      - name: install the charts and compare live with helm template
+        run: hack/real-world.sh "$RUNNER_TEMP/real-world"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: real-world-reports
+          path: |
+            ${{ runner.temp }}/real-world/*.json
+            ${{ runner.temp }}/real-world/*.txt
+            ${{ runner.temp }}/real-world/*.md
+            ${{ runner.temp }}/real-world/files/
+            ${{ runner.temp }}/real-world/rendered/*.err
+          retention-days: 30
