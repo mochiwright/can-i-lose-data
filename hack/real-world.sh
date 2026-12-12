@@ -26,6 +26,18 @@ charts | awk '{print $2, $3}' | sort -u | while read -r name url; do
 done
 helm repo update >/dev/null
 
+# Admission webhooks of installed charts (Gatekeeper, Kyverno, ...) would
+# reject later installs, since their pods are not running. Their names stay,
+# which is all the analysis reads; only the failure policy changes.
+ignore_webhooks() {
+  local kind
+  for kind in validatingwebhookconfigurations mutatingwebhookconfigurations; do
+    kubectl get "$kind" -o json \
+      | jq '.items[] |= (.webhooks[]?.failurePolicy = "Ignore")' \
+      | kubectl replace -f - > /dev/null
+  done
+}
+
 : > "$out/installed.txt"
 namespaces=(prod)
 while read -r release _ _ chart ns rest; do
@@ -41,6 +53,7 @@ while read -r release _ _ chart ns rest; do
     version=$(helm list -n "$ns" -f "^$release\$" -o json | jq -r '.[0].chart')
     echo "$release $ns $version" >> "$out/installed.txt"
     echo "installed $version in $ns"
+    ignore_webhooks
   else
     echo "::warning::helm install $chart failed: $(head -c 300 "$out/rendered/$release.install.err")"
   fi
