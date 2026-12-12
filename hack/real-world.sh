@@ -34,7 +34,8 @@ ignore_webhooks() {
   for kind in validatingwebhookconfigurations mutatingwebhookconfigurations; do
     kubectl get "$kind" -o json \
       | jq '.items[] |= (.webhooks[]?.failurePolicy = "Ignore")' \
-      | kubectl replace -f - > /dev/null
+      | kubectl replace -f - > /dev/null 2>&1 \
+      || echo "could not relax $kind (none, or changed meanwhile); continuing"
   done
 }
 
@@ -64,6 +65,9 @@ for ns in "${namespaces[@]}"; do
   kubectl get ns "$ns" > /dev/null 2>&1 || continue
   kubectl -n "$ns" scale deployment,statefulset --all --replicas=0 > /dev/null 2>&1 || true
 done
+
+# Controllers (Kyverno, ...) may have added webhooks of their own by now.
+ignore_webhooks
 
 # One claim per namespace on a static volume: Delete policy, Retain in prod.
 world="$out/world.yaml"
