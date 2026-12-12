@@ -226,6 +226,9 @@ can-i-lose-data --serviceaccount prod/coding-agent --from ./manifests
 # JSON for tooling, only some namespaces, and stricter CI
 can-i-lose-data --serviceaccount prod/coding-agent --output json --namespace prod --fail-on recoverable
 
+# A Helm chart before you install it (objects without a namespace go where helm install -n puts them)
+helm template flux2 fluxcd-community/flux2 -n flux-system | can-i-lose-data --from - --default-namespace flux-system --all-serviceaccounts
+
 # Every account, as SARIF for GitHub code scanning
 can-i-lose-data --all-serviceaccounts --from ./manifests --output sarif > results.sarif
 ```
@@ -234,7 +237,8 @@ can-i-lose-data --all-serviceaccounts --from ./manifests --output sarif > result
 |---|---|
 | `--serviceaccount ns/name` | The credential to analyse |
 | `--all-serviceaccounts` | Analyse every ServiceAccount (defined, or named in a binding) and list the ones that can damage data, worst first. `--verbose` adds each one's full report |
-| `--from path` | Read manifests from a file or directory instead of a cluster (repeatable) |
+| `--from path` | Read manifests from a file or directory (`-` for standard input) instead of a cluster (repeatable) |
+| `--default-namespace ns` | With `--from`, the namespace for namespaced objects that set none, as `helm install -n` or `kubectl apply -n` would. Rendered Helm charts often leave it out; without it they land in `default` and paths through them are missed (a note says so) |
 | `--kubeconfig`, `--context` | Which cluster to read |
 | `--namespace ns`, `-n ns` | Only analyse claims in this namespace (repeatable) |
 | `--output text\|json\|sarif`, `-o` | Output format (JSON has a `schemaVersion`; SARIF needs `--from`) |

@@ -55,6 +55,11 @@ mutants = [
  ("internal/report/sarif.go", 'fingerprint(rule, account, grantNames(rc.Grants))', 'fingerprint(rule, account)', "SARIF fingerprints collide"),
  ("internal/report/sarif.go", '			if f.Verdict == analyze.Safe || rootList(f) != "" {', '			if f.Verdict == analyze.Safe {', "SARIF reports rooted findings twice"),
  ("cmd/can-i-lose-data/main.go", '	if *output == "sarif" && len(from) == 0 {', '	if false {', "SARIF allowed without files"),
+ ("internal/inventory/files.go", '			u.SetNamespace(inv.DefaultNamespace)', '			u.SetNamespace("default")', "--default-namespace ignored"),
+ ("internal/inventory/files.go", '			inv.Unnamespaced++', '', "objects without a namespace not counted"),
+ ("internal/inventory/sources.go", '			ns = inv.DefaultNamespace', '			ns = "default"', "binding location ignores --default-namespace"),
+ ("internal/inventory/files.go", '			if stdinSeen {', '			if false {', "standard input read twice"),
+
 ]
 # MUTANTS=word runs only the mutants whose description contains it.
 only = os.environ.get("MUTANTS", "")

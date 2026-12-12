@@ -4,7 +4,24 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.7.0] - 2026-12-11
+## [Unreleased]
+
+### Fixed
+
+- Manifests rendered with `helm template` often leave out
+  `metadata.namespace`, because `helm install -n` sets it. Those objects
+  were put in `default`, so a path through them was missed: an account that
+  can patch Flux's controllers in `flux-system` was reported safe although
+  it can take over a cluster-admin account. `--default-namespace` now sets
+  the namespace for such objects, and a note says when objects had none.
+  Found by running v0.7.0 against 22 popular Helm charts.
+
+### Added
+
+- `--from -` reads manifests from standard input, so
+  `helm template ... | can-i-lose-data --from -` works.
+
+## [0.7.0] - 2026-12-12
 
 ### Added
 

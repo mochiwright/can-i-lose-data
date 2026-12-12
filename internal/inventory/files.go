@@ -27,10 +27,18 @@ const SnapshotGroup = "snapshot.storage.k8s.io"
 // maxManifestBytes caps each file read. It is a variable so tests can lower it.
 var maxManifestBytes int64 = 64 << 20
 
+// Stdin is the path that means standard input, as in
+// "helm template ... | can-i-lose-data --from -".
+const Stdin = "-"
+
+// stdin is os.Stdin, replaced in tests.
+var stdin io.Reader = os.Stdin
+
 // LoadFiles reads every .yaml, .yml and .json file in paths (files or
-// directories, walked recursively) into one inventory. Kinds the analysis
-// does not use are skipped.
-func LoadFiles(paths []string) (*Inventory, error) {
+// directories, walked recursively, or Stdin) into one inventory. Kinds the
+// analysis does not use are skipped. Namespaced objects without a
+// namespace are put in defaultNS, or in "default" when it is empty.
+func LoadFiles(paths []string, defaultNS string) (*Inventory, error) {
 	files, err := collectFiles(paths)
 	if err != nil {
 		return nil, err
@@ -39,13 +47,24 @@ func LoadFiles(paths []string) (*Inventory, error) {
 		return nil, errors.New("no .yaml, .yml or .json files found")
 	}
 	inv := New()
+	if defaultNS != "" {
+		inv.DefaultNamespace = defaultNS
+	}
 	for _, f := range files {
-		data, err := readCapped(f)
+		var data []byte
+		if f == Stdin {
+			data, err = readAllCapped(stdin, "standard input")
+		} else {
+			data, err = readCapped(f)
+		}
 		if err != nil {
 			return nil, err
 		}
 		if err := inv.AddManifests(data); err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		if f == Stdin {
+			continue // no file to point at
 		}
 		// Absolute, so the location does not depend on where it is read.
 		if abs, err := filepath.Abs(f); err == nil {
@@ -58,7 +77,16 @@ func LoadFiles(paths []string) (*Inventory, error) {
 
 func collectFiles(paths []string) ([]string, error) {
 	var out []string
+	stdinSeen := false
 	for _, p := range paths {
+		if p == Stdin {
+			if stdinSeen {
+				return nil, errors.New("standard input (-) can be read only once")
+			}
+			stdinSeen = true
+			out = append(out, p)
+			continue
+		}
 		info, err := os.Stat(p)
 		if err != nil {
 			return nil, err
@@ -95,12 +123,16 @@ func readCapped(path string) ([]byte, error) {
 	}
 	// A close error on a file opened for reading loses nothing.
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	return readAllCapped(f, path)
+}
+
+func readAllCapped(r io.Reader, name string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxManifestBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > maxManifestBytes {
-		return nil, fmt.Errorf("%s: file is larger than %d MiB", path, maxManifestBytes>>20)
+		return nil, fmt.Errorf("%s: file is larger than %d MiB", name, maxManifestBytes>>20)
 	}
 	return data, nil
 }
@@ -151,7 +183,9 @@ func (inv *Inventory) addObject(u *unstructured.Unstructured) error {
 		// does not say, so its owners are also kept as cluster-scoped.
 		inv.RecordOwners(gvk.Group, gvk.Kind, "", u.GetName(), u.GetOwnerReferences())
 		if isNamespaced(gvk.GroupKind()) {
-			u.SetNamespace(corev1.NamespaceDefault) // same default kubectl applies
+			// What kubectl apply -n or helm install -n would do.
+			u.SetNamespace(inv.DefaultNamespace)
+			inv.Unnamespaced++
 		}
 	}
 	// Owners are kept for every kind, including custom resources, so that

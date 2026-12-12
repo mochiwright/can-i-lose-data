@@ -118,7 +118,7 @@ func TestLoadFiles(t *testing.T) {
 	write("c.json", `{"apiVersion":"v1","kind":"PersistentVolume","metadata":{"name":"c"}}`)
 	write("README.md", "not a manifest")
 
-	inv, err := LoadFiles([]string{dir})
+	inv, err := LoadFiles([]string{dir}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,15 +126,15 @@ func TestLoadFiles(t *testing.T) {
 		t.Fatalf("want 3 PVs, got %d", len(inv.PVs))
 	}
 
-	if _, err := LoadFiles([]string{filepath.Join(dir, "missing")}); err == nil {
+	if _, err := LoadFiles([]string{filepath.Join(dir, "missing")}, ""); err == nil {
 		t.Fatal("missing path must fail")
 	}
 	empty := t.TempDir()
-	if _, err := LoadFiles([]string{empty}); err == nil || !strings.Contains(err.Error(), "no .yaml") {
+	if _, err := LoadFiles([]string{empty}, ""); err == nil || !strings.Contains(err.Error(), "no .yaml") {
 		t.Fatalf("empty dir: got %v", err)
 	}
 	write("bad.yaml", "kind: [")
-	if _, err := LoadFiles([]string{dir}); err == nil || !strings.Contains(err.Error(), "bad.yaml") {
+	if _, err := LoadFiles([]string{dir}, ""); err == nil || !strings.Contains(err.Error(), "bad.yaml") {
 		t.Fatalf("error must name the file, got %v", err)
 	}
 }

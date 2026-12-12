@@ -33,7 +33,13 @@ deletes anything, and it never calls the API as the credential it analyses.
 ## Inputs
 
 - A live cluster (`--kubeconfig`, `--context`), read with list calls.
-- Or manifest files (`--from`), so it runs in CI and in tests without a cluster.
+- Or manifest files (`--from`, `-` for standard input), so it runs in CI and in tests without a cluster.
+  A namespaced object without a namespace is put in `--default-namespace`
+  (`default` unless set), as `kubectl apply -n` or `helm install -n` would.
+  Rendered Helm charts often leave the namespace out; when any object had
+  none and the flag is not set, a note says so, since paths through those
+  objects (a Deployment whose pods run as a powerful account, say) are only
+  found in the right namespace.
 
 The subject is a ServiceAccount (`--serviceaccount ns/name`). It is matched
 against RBAC the way the API server does it: by ServiceAccount subject, by the
