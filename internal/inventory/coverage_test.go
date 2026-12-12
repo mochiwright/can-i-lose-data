@@ -136,7 +136,7 @@ func TestFileErrors(t *testing.T) {
 	if err := os.WriteFile(locked, []byte("apiVersion: v1\nkind: Namespace\nmetadata: {name: a}\n"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadFiles([]string{locked}); err == nil {
+	if _, err := LoadFiles([]string{locked}, ""); err == nil {
 		t.Fatal("unreadable file must fail")
 	}
 	sub := filepath.Join(dir, "sub")
@@ -144,7 +144,7 @@ func TestFileErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.Chmod(sub, 0o755) }()
-	if _, err := LoadFiles([]string{dir}); err == nil {
+	if _, err := LoadFiles([]string{dir}, ""); err == nil {
 		t.Fatal("unreadable directory must fail")
 	}
 	if _, err := readCapped(t.TempDir()); err == nil {
@@ -160,7 +160,7 @@ func TestFileTooLarge(t *testing.T) {
 	if err := os.WriteFile(p, []byte(strings.Repeat("#", 11)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadFiles([]string{p}); err == nil || !strings.Contains(err.Error(), "larger than") {
+	if _, err := LoadFiles([]string{p}, ""); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Fatalf("got %v", err)
 	}
 }

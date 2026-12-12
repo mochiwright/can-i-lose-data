@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"strings"
 
-	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -65,7 +64,7 @@ func (inv *Inventory) recordHeader(src Source, h header) {
 	case "RoleBinding":
 		ns := h.Metadata.Namespace
 		if ns == "" {
-			ns = corev1.NamespaceDefault
+			ns = inv.DefaultNamespace
 		}
 		key = "RoleBinding " + ns + "/" + h.Metadata.Name
 	case "ClusterRoleBinding":

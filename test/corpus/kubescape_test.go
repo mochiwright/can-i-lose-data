@@ -90,7 +90,7 @@ func TestKubescapeRBACRules(t *testing.T) {
 			t.Errorf("%s: no test cases found", rule)
 		}
 		for _, c := range cases {
-			inv, err := inventory.LoadFiles([]string{filepath.Join(c, "input")})
+			inv, err := inventory.LoadFiles([]string{filepath.Join(c, "input")}, "")
 			if err != nil {
 				t.Fatalf("%s: %v", c, err)
 			}
