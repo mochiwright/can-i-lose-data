@@ -91,7 +91,14 @@ runs:
         if command -v sha256sum >/dev/null; then got=$(sha256sum "$archive"); else got=$(shasum -a 256 "$archive"); fi
         got=${got%% *}
         if [ "$want" != "$got" ]; then echo "::error::checksum mismatch for $archive"; exit 1; fi
-        if [ "$ext" = zip ]; then unzip -oq "$archive"; else tar -xzf "$archive"; fi
+        if [ "$ext" != zip ]; then
+          tar -xzf "$archive"
+        elif command -v unzip >/dev/null; then
+          unzip -oq "$archive"
+        else
+          # Windows runner images no longer ship unzip in Git Bash.
+          powershell -NoProfile -Command "Expand-Archive -Force -LiteralPath '$archive' -DestinationPath '.'"
+        fi
         # v0.1.0 archives hold a folder; later ones hold the files directly.
         path=$(find "$dir" -name "$bin" -type f | head -1)
         if [ -z "$path" ]; then echo "::error::$bin not found in $archive"; exit 1; fi

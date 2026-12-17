@@ -8,6 +8,9 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 
+- The GitHub Action failed on Windows runners: their image no longer has
+  `unzip`. It now falls back to PowerShell's `Expand-Archive`.
+
 - Manifests rendered with `helm template` often leave out
   `metadata.namespace`, because `helm install -n` sets it. Those objects
   were put in `default`, so a path through them was missed: an account that
