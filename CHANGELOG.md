@@ -4,13 +4,12 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.1] - 2026-12-17
 
 ### Fixed
 
 - The GitHub Action failed on Windows runners: their image no longer has
   `unzip`. It now falls back to PowerShell's `Expand-Archive`.
-
 - Manifests rendered with `helm template` often leave out
   `metadata.namespace`, because `helm install -n` sets it. Those objects
   were put in `default`, so a path through them was missed: an account that
@@ -23,6 +22,9 @@ All notable changes are listed here. The format follows
 
 - `--from -` reads manifests from standard input, so
   `helm template ... | can-i-lose-data --from -` works.
+- A real-world test (`hack/real-world.sh`, weekly in CI) installs 22
+  popular Helm charts into a kind cluster and checks that the live analysis
+  and the analysis of each chart's `helm template` output agree.
 
 ## [0.7.0] - 2026-12-12
 
