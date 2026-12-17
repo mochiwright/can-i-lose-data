@@ -81,6 +81,11 @@ jobs:
     env:
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
+      # Without the token nothing is published, so say it where it is seen:
+      # the formula must then be updated by hand (hack/brew-formula.sh).
+      - name: tap token
+        if: env.TAP_TOKEN == ''
+        run: echo "::warning::HOMEBREW_TAP_TOKEN is not set, so the Homebrew formula was NOT updated; run hack/brew-formula.sh and push to mochiwright/homebrew-tap"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.TAP_TOKEN != ''
         with:
