@@ -113,6 +113,12 @@ type Inventory struct {
 	// ServerVersion is the cluster's Kubernetes version ("1.35"), when known.
 	ServerVersion string
 
+	// DefaultNamespace is given to namespaced objects in manifests that do
+	// not set one, and Unnamespaced counts them. Rendered Helm charts often
+	// leave it out, since helm install sets it.
+	DefaultNamespace string
+	Unnamespaced     int
+
 	Namespaces []corev1.Namespace
 	PVCs       []corev1.PersistentVolumeClaim
 	PVs        map[string]corev1.PersistentVolume
@@ -153,11 +159,12 @@ type Inventory struct {
 // New returns an empty inventory with its maps ready.
 func New() *Inventory {
 	return &Inventory{
-		PVs:      map[string]corev1.PersistentVolume{},
-		Contents: map[string]SnapshotContent{},
-		CRDs:     map[string]CRD{},
-		owners:   map[string][]metav1.OwnerReference{},
-		sources:  map[string]Source{},
+		DefaultNamespace: corev1.NamespaceDefault,
+		PVs:              map[string]corev1.PersistentVolume{},
+		Contents:         map[string]SnapshotContent{},
+		CRDs:             map[string]CRD{},
+		owners:           map[string][]metav1.OwnerReference{},
+		sources:          map[string]Source{},
 	}
 }
 

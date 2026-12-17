@@ -51,7 +51,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
   {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
    "metadata": {"name": "from-json"},
    "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"}}`)
-	inv, err := LoadFiles([]string{dir})
+	inv, err := LoadFiles([]string{dir}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

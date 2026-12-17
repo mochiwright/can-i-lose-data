@@ -127,6 +127,8 @@ func TestUsageErrors(t *testing.T) {
 		"empty serviceaccount ns": {"--from", example, "--serviceaccount", "/b"},
 		"both account flags":      {"--from", example, "--serviceaccount", "a/b", "--all-serviceaccounts"},
 		"sarif without files":     {"--serviceaccount", "a/b", "-o", "sarif"},
+		"sarif from stdin":        {"--from", "-", "--serviceaccount", "a/b", "-o", "sarif"},
+		"default ns without from": {"--serviceaccount", "a/b", "--default-namespace", "x"},
 	}
 	for name, args := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -448,5 +450,73 @@ func TestGoldenSARIF(t *testing.T) {
 	getwd = func() (string, error) { return "", errors.New("no cwd") }
 	if code, _, errOut := runCLI(t, "--from", example, "--all-serviceaccounts", "-o", "sarif"); code != exitUsage || !strings.Contains(errOut, "no cwd") {
 		t.Fatalf("exit %d: %s", code, errOut)
+	}
+}
+
+// A rendered chart without namespaces: the account in flux-system can patch
+// the controller's Deployment, which runs as a cluster-admin account.
+const renderedChart = `
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: controller}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: controller}
+spec:
+  selector: {matchLabels: {app: c}}
+  template:
+    metadata: {labels: {app: c}}
+    spec: {serviceAccountName: controller, containers: [{name: c, image: x}]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: controller}
+subjects: [{kind: ServiceAccount, name: controller, namespace: flux-system}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: patch, namespace: flux-system}
+rules: [{apiGroups: [apps], resources: [deployments], verbs: [get, patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: patcher, namespace: flux-system}
+subjects: [{kind: ServiceAccount, name: patcher, namespace: dev}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: patch}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: data, namespace: prod}
+spec: {volumeName: pv}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: pv}
+spec: {persistentVolumeReclaimPolicy: Delete}
+`
+
+func TestDefaultNamespaceFindsPathsThroughRenderedCharts(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "chart.yaml")
+	if err := os.WriteFile(p, []byte(renderedChart), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Without the namespace the Deployment lands in default, so the path
+	// is missed, and a note says why.
+	code, out, _ := runCLI(t, "--from", p, "--serviceaccount", "dev/patcher")
+	if code != exitOK || !strings.Contains(out, "2 namespaced objects in the manifests set no namespace") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	code, out, _ = runCLI(t, "--from", p, "--serviceaccount", "dev/patcher", "--default-namespace", "flux-system")
+	if code != exitFindings || !strings.Contains(out, "UNRECOVERABLE  prod/data") || strings.Contains(out, "set no namespace") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	one := filepath.Join(t.TempDir(), "one.yaml")
+	if err := os.WriteFile(one, []byte("apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: a}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := runCLI(t, "--from", one, "--serviceaccount", "a/b"); !strings.Contains(out, "1 namespaced object in the manifests") {
+		t.Fatalf("singular:\n%s", out)
 	}
 }

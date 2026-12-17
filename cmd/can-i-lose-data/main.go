@@ -83,10 +83,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		timeout     = fs.Duration("timeout", 60*time.Second, "time limit for reading a live cluster")
 		showVersion = fs.Bool("version", false, "print the version and exit")
 		verbose     = fs.Bool("verbose", false, "text output: show every path for every claim, not just the root causes")
+		defaultNS   = fs.String("default-namespace", "", "with --from, the namespace for namespaced objects that set none, as helm install -n or kubectl apply -n would (default \"default\")")
 		noBuiltins  = fs.Bool("no-builtin-roles", false, "with --from, do not add Kubernetes' built-in roles (cluster-admin, admin, edit, view)")
 		k8sVersion  = fs.String("kubernetes-version", "", "the cluster's Kubernetes version, e.g. 1.35 (read from the cluster when live); before 1.35 \"get\" on pods/exec also allows exec")
 	)
-	fs.Var(&from, "from", "read manifests from this file or directory instead of a cluster (repeatable)")
+	fs.Var(&from, "from", "read manifests from this file or directory (or - for standard input) instead of a cluster (repeatable)")
 	fs.Var(&namespaces, "namespace", "only analyse claims in this namespace (repeatable)")
 	fs.Var(&namespaces, "n", "shorthand for --namespace")
 	fs.StringVar(output, "o", "text", "shorthand for --output")
@@ -140,6 +141,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(from) > 0 && (*kubeconfig != "" || *kubeContext != "") {
 		return usageError(stderr, "--from cannot be combined with --kubeconfig or --context")
 	}
+	if *output == "sarif" && slices.Contains(from, inventory.Stdin) {
+		return usageError(stderr, "--output sarif needs files: manifests from standard input have no file for code scanning to point at")
+	}
+	if *defaultNS != "" && len(from) == 0 {
+		return usageError(stderr, "--default-namespace only applies with --from")
+	}
 	if *noBuiltins && len(from) == 0 {
 		return usageError(stderr, "--no-builtin-roles only applies with --from")
 	}
@@ -150,7 +157,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err   error
 	)
 	if len(from) > 0 {
-		inv, err = inventory.LoadFiles(from)
+		inv, err = inventory.LoadFiles(from, *defaultNS)
+		if err == nil && inv.Unnamespaced > 0 && *defaultNS == "" {
+			notes = append(notes, fmt.Sprintf("%d namespaced object%s in the manifests set no namespace, so they were put in \"default\", as kubectl does without -n. If they are installed into another namespace (helm install -n, kubectl apply -n), pass --default-namespace with it, or paths through those objects are missed.",
+				inv.Unnamespaced, map[bool]string{true: "", false: "s"}[inv.Unnamespaced == 1]))
+		}
 		if err == nil && !*noBuiltins {
 			var used []string
 			used, err = inv.AddBuiltinRoles()
